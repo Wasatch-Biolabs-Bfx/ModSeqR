@@ -12,10 +12,20 @@
 #'   \code{"calls"}. Required columns: \code{read_id}, \code{sample_name},
 #'   \code{chrom}, \code{start}, \code{end}.
 #' @param output_table A string specifying what the output table should be called
-#'   in the database. Default is \code{"reads"}.
+#'   in the database. Default is \code{"reads"}. One row is emitted per
+#'   \emph{alignment block}, keyed by \code{sample_name}, \code{read_id},
+#'   \code{chrom} and (when the input table has one) \code{flag} -- not by
+#'   \code{read_id} alone. \code{read_id} is truncated by \code{short_ids} and so
+#'   collides across samples, and the separate alignment blocks of a chimeric read
+#'   sit at unrelated loci and must not be averaged into a single row. Two
+#'   supplementary blocks of the same read on the same chromosome \emph{and} the
+#'   same strand are still merged; separating those would require reference-gap
+#'   segmentation with a tunable threshold.
 #' @param regions_table Optional path to a CSV, TSV, or BED file specifying
 #'   genomic regions to filter reads by. Must include columns: \code{chrom},
-#'   \code{start}, \code{end}.
+#'   \code{start}, \code{end}. Regions of any width are supported, including
+#'   those spanning multiple 10-kb bucket boundaries. Rows with
+#'   \code{end < start} raise an error.
 #' @param min_length An integer specifying the the minimum read_length.
 #' @param min_CGs An integer specifying the minimum number of CG sites required for a read to be included in the summary.
 #' @param input_calls_table Deprecated. Use \code{input_table} instead.
@@ -87,8 +97,23 @@ summarize_mod_reads <- function(mod_db,
       stop("Regions table must include columns: chrom, start, end")
     }
 
+    if (any(annotation$end < annotation$start, na.rm = TRUE)) {
+      stop("Regions table has row(s) with end < start")
+    }
+
     dbExecute(.get_con(mod_db), "DROP TABLE IF EXISTS temp_regions_table;")
-    annotation <- annotation |> dplyr::mutate(bucket = floor(start / 10000))
+    # The bucket column exists only to give the join below an equality key (so
+    # DuckDB can hash-join instead of nested-looping the range predicate). The
+    # join keys on the *call's* bucket, so a region wider than 10 kb needs one
+    # row per bucket it spans -- otherwise every call past the region's own
+    # bucket silently fails the equality and is dropped. Each call still matches
+    # exactly one (region, bucket) row, so this restores lost rows without
+    # duplicating any.
+    lo   <- as.integer(annotation$start %/% 10000)
+    hi   <- as.integer(annotation$end   %/% 10000)
+    reps <- hi - lo + 1L
+    annotation <- annotation[rep(seq_len(nrow(annotation)), reps), , drop = FALSE]
+    annotation$bucket <- sequence(reps, from = lo)
     DBI::dbWriteTable(.get_con(mod_db), "temp_regions_table", annotation, temporary = TRUE)
   }
 
@@ -97,13 +122,25 @@ summarize_mod_reads <- function(mod_db,
   if (dbExistsTable(.get_con(mod_db), output_table))
     dbRemoveTable(.get_con(mod_db), output_table)
 
+  # read_id alone is not a read: it is truncated to 12 chars by short_ids (so it
+  # collides across samples) and a chimeric read contributes several independent
+  # alignment blocks that must be summarized separately rather than averaged
+  # together. Key on sample + read + alignment block instead. `flag` is optional
+  # because only read_id/sample_name/chrom/start/end are documented as required.
+  call_cols <- DBI::dbListFields(.get_con(mod_db), input_table)
+  has_flag  <- "flag" %in% call_cols
+  group_key <- c("c.sample_name", "c.read_id", "c.chrom",
+                 if (has_flag) "c.flag")
+  group_sql <- paste(group_key, collapse = ", ")
+  flag_sel  <- if (has_flag) "        c.flag,\n" else ""
+
   query <- glue::glue("
     CREATE TABLE {output_table} AS
     SELECT
-        ANY_VALUE(c.sample_name) AS sample_name,
+        c.sample_name,
         c.read_id,
-        ANY_VALUE(c.chrom) AS chrom,
-        COUNT(*) AS total_calls,
+        c.chrom,
+{flag_sel}        COUNT(*) AS total_calls,
         MIN(c.start) AS first_cpg_pos,
         MAX(c.end) AS last_cpg_pos,
         ANY_VALUE(c.read_length) AS read_length,
@@ -121,7 +158,7 @@ summarize_mod_reads <- function(mod_db,
         AND k.bucket = FLOOR(c.start / 10000)
         AND c.start >= k.start
         AND c.start <= k.end\" else \"\"}
-    GROUP BY c.read_id
+    GROUP BY {group_sql}
     HAVING total_calls >= {min_CGs}
        AND read_length >= {min_length}")
 

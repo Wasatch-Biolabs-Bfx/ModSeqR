@@ -24,11 +24,21 @@ to summarize. Accepts any table with the required columns. Default is
 \code{chrom}, \code{start}, \code{end}.}
 
 \item{output_table}{A string specifying what the output table should be called
-in the database. Default is \code{"reads"}.}
+in the database. Default is \code{"reads"}. One row is emitted per
+\emph{alignment block}, keyed by \code{sample_name}, \code{read_id},
+\code{chrom} and (when the input table has one) \code{flag} -- not by
+\code{read_id} alone. \code{read_id} is truncated by \code{short_ids} and so
+collides across samples, and the separate alignment blocks of a chimeric read
+sit at unrelated loci and must not be averaged into a single row. Two
+supplementary blocks of the same read on the same chromosome \emph{and} the
+same strand are still merged; separating those would require reference-gap
+segmentation with a tunable threshold.}
 
 \item{regions_table}{Optional path to a CSV, TSV, or BED file specifying
 genomic regions to filter reads by. Must include columns: \code{chrom},
-\code{start}, \code{end}.}
+\code{start}, \code{end}. Regions of any width are supported, including
+those spanning multiple 10-kb bucket boundaries. Rows with
+\code{end < start} raise an error.}
 
 \item{min_length}{An integer specifying the the minimum read_length.}
 
