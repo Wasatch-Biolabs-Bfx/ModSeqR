@@ -13,6 +13,7 @@
     stage_schema VARCHAR, result_table VARCHAR, previous_table VARCHAR, error VARCHAR,
     coordinate_system VARCHAR DEFAULT '0-based-half-open;origin=0',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+  DBI::dbExecute(con,"ALTER TABLE _modseqr_window_runs ADD COLUMN IF NOT EXISTS result_signature VARCHAR")
   invisible(NULL)
 }
 

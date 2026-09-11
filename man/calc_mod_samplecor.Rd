@@ -14,7 +14,11 @@ calc_mod_samplecor(
   plot_sample_order = NULL,
   plot_title = "Sample Correlation Matrix",
   max_rows = NULL,
-  call_type = NULL
+  call_type = NULL,
+  max_loci = 10000,
+  memory_mb = 256,
+  seed = 1,
+  panel = NULL
 )
 }
 \arguments{
@@ -28,7 +32,8 @@ pull the data. Default is \code{"positions"}. Required columns: \code{sample_nam
 Accepts a bare column name or a string. Default: mh_frac.}
 
 \item{agg_fun}{Function used to aggregate when multiple rows map to the same cell during pivot
-(e.g., duplicates in regions or windows). Default: mean.}
+(e.g., duplicates in regions or windows). Supported: mean, median, min, max, sum;
+aggregation occurs in SQL. Default: mean.}
 
 \item{plot}{Logical. If TRUE, plot a correlation heatmap. Default: TRUE.}
 
@@ -38,9 +43,19 @@ Accepts a bare column name or a string. Default: mh_frac.}
 
 \item{plot_title}{Title for the heatmap.}
 
-\item{max_rows}{Optional integer to randomly sample rows from the table for faster runs.}
+\item{max_rows}{Legacy alias for max_loci; now selects complete shared loci, not rows.}
 
 \item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{max_loci}{Maximum shared loci in the deterministic QC panel; default 10000.}
+
+\item{memory_mb}{R matrix planning allowance in MB; lowers the locus limit
+for large cohorts. Includes conservative buffer estimates, not a process RSS cap.}
+
+\item{seed}{Finite seed for deterministic SQL locus selection; default 1.}
+
+\item{panel}{Optional precomputed panel returned internally by the QC wrapper.
+A supplied panel must match input_table and value.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object with \code{last_result} set to the
@@ -53,8 +68,9 @@ modification fraction data from genomic positions. It supports position-based, r
 and window-based calls and provides visualization using ggplot2.
 }
 \details{
-The function connects to the mod database, pulls data for the selected \code{input_table}, reshapes
-to a samples x samples matrix, and computes Pearson correlations using
+A persistent panel selects whole loci shared across samples. SQL aggregation
+bounds transfer to at most samples times selected loci. Missing values remain NA
+for positions, windows and regions. Pearson correlations use
 `use = "pairwise.complete.obs"`. The `value` column controls which measurement is used.
 }
 \examples{

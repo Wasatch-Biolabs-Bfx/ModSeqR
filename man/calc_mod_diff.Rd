@@ -19,7 +19,8 @@ calc_mod_diff(
   n_cores = 1L,
   overwrite = TRUE,
   call_type = NULL,
-  loci_per_batch = 1000L
+  loci_per_batch = 1000L,
+  resume = TRUE
 )
 }
 \arguments{
@@ -100,6 +101,9 @@ correction succeed. FALSE rejects an existing output.}
 \item{loci_per_batch}{Maximum complete loci per numerical batch, default 1000.
 The effective size is also capped at approximately 250000 sample-locus rows
 for input with one row per sample/locus. One locus is never split by sample.}
+
+\item{resume}{Resume a matching interrupted run. Changed inputs or parameters
+require a new output name or resume=FALSE. Recovery data live beside the database.}
 }
 \value{
 Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
@@ -117,7 +121,10 @@ clustered once on disk before processing bounded complete-locus batches.
 SQL methods write directly to the database; R-backed methods collect only a
 batch. Chromosome staging, sorting and global BH correction may spill under
 the connection memory limit. R buffers and worker overhead are additional
-memory consumers. This method does not yet resume interrupted tests.
+memory consumers. Committed locus batches survive interruption. Parallel workers
+retain input Parquet and worker databases beside the main database until success.
+Restart reconstructs staging for an unfinished chromosome but skips completed fits.
+Global correction commits as a separate phase before atomic publication.
 
 The log_reg method computes the binomial likelihood-ratio test directly from
 grouped counts for an intercept-plus-group model, without iterative GLM fits.

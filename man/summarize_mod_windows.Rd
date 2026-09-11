@@ -19,7 +19,9 @@ summarize_mod_windows(
   batch_size = NULL,
   overwrite = TRUE,
   resume = TRUE,
-  progress = TRUE
+  progress = TRUE,
+  use_cache = TRUE,
+  reuse = TRUE
 )
 }
 \arguments{
@@ -58,6 +60,11 @@ the old run's intermediate data for inspection.}
 
 \item{progress}{Display progress; interactive sessions show a progress bar,
 non-interactive sessions report partitions and periodic batch progress.}
+
+\item{use_cache}{Reuse a validated position-count cache for raw input, default TRUE.}
+
+\item{reuse}{Reuse a matching completed window summary after validating input
+and output contents. Default TRUE; reuse=FALSE forces recomputation.}
 }
 \value{
 Invisibly, mod_db with current_table and per-sample output row counts

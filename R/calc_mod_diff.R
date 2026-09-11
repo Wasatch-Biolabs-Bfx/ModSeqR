@@ -67,13 +67,18 @@
 #'   The effective size is also capped at approximately 250000 sample-locus rows
 #'   for input with one row per sample/locus. One locus is never split by sample.
 #'
+#' @param resume Resume a matching interrupted run. Changed inputs or parameters
+#'   require a new output name or resume=FALSE. Recovery data live beside the database.
 #' @details
 #' Samples are validated using SQL DISTINCT. A chromosome input is staged and
 #' clustered once on disk before processing bounded complete-locus batches.
 #' SQL methods write directly to the database; R-backed methods collect only a
 #' batch. Chromosome staging, sorting and global BH correction may spill under
 #' the connection memory limit. R buffers and worker overhead are additional
-#' memory consumers. This method does not yet resume interrupted tests.
+#' memory consumers. Committed locus batches survive interruption. Parallel workers
+#' retain input Parquet and worker databases beside the main database until success.
+#' Restart reconstructs staging for an unfinished chromosome but skips completed fits.
+#' Global correction commits as a separate phase before atomic publication.
 #'
 #' The log_reg method computes the binomial likelihood-ratio test directly from
 #' grouped counts for an intercept-plus-group model, without iterative GLM fits.
@@ -127,7 +132,8 @@ calc_mod_diff <- function(mod_db,
                           n_cores = 1L,
                           overwrite = TRUE,
                           call_type = NULL,
-                          loci_per_batch = 1000L)
+                          loci_per_batch = 1000L,
+                          resume = TRUE)
 {
   start_time <- Sys.time()
   loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch", 1000000)
@@ -187,11 +193,6 @@ calc_mod_diff <- function(mod_db,
   if (DBI::dbExistsTable(.get_con(mod_db), mod_diff_table) && !overwrite)
     stop("Output table '", mod_diff_table, "' already exists. Set overwrite = TRUE or choose a different output_table.")
   requested_output <- mod_diff_table
-  mod_diff_table <- basename(tempfile("_modseqr_diff_result_"))
-  mod_diff_id <- as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), mod_diff_table))
-  staging_name <- mod_diff_table
-  on.exit(try(DBI::dbExecute(.get_con(mod_db), paste("DROP TABLE IF EXISTS",
-    DBI::dbQuoteIdentifier(.get_con(mod_db), staging_name))), silent = TRUE), add = TRUE)
 
   in_dat <-
     dplyr::tbl(.get_con(mod_db), input_table) |>
@@ -406,6 +407,16 @@ calc_mod_diff <- function(mod_db,
 
   con <- .get_con(mod_db)
 
+  run <- .mod_start_run(mod_db,"differential",input_table,requested_output,
+    list(calc_type=calc_type,mod_type=mod_type,min_samples=min_samples,loci_per_batch=loci_per_batch,
+      min_sites=min_sites,min_cov_sample=min_cov_sample,min_cov_group=min_cov_group,
+      cases=sort(cases),controls=sort(controls),execution=if(!is.null(n_cores) && n_cores>1 && !calc_type %in% c("wilcox","welch_t","prop_z","quasi_bin")) "parallel" else "serial"),
+    resume=resume,overwrite=overwrite,
+    signature=.mod_fingerprint(con,as.character(dbplyr::sql_render(in_dat))))
+  on.exit(.mod_fail_run(con,run),add=TRUE)
+  mod_diff_table <- run$result_table
+  mod_diff_id <- .mod_qi(con,mod_diff_table)
+  if (run$phase == "compute") {
   # Fully-in-DuckDB closed-form tests render straight into the table: they are
   # aggregation-based (GROUP BY locus, no global sort) and need no R round-trip.
   indb_lazy <- list(
@@ -418,19 +429,22 @@ calc_mod_diff <- function(mod_db,
   if (calc_type %in% names(sql_methods)) {
     per_batch <- function(slice, gv) sql_methods[[calc_type]](slice)
     .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
-                               loci_per_batch = loci_per_batch)
+                               loci_per_batch = loci_per_batch, checkpoint = run$run_id)
   } else {
     per_batch <- .diff_r_method(calc_type)
     if (!is.null(n_cores) && n_cores > 1L) {
       .calc_diff_stream_parallel(mod_db, input_table, mod_counts_col,
         cases, controls, min_sites, min_cov_sample, min_cov_group,
-        con, mod_diff_table, mod_type, calc_type, n_cores, loci_per_batch)
+        con, mod_diff_table, mod_type, calc_type, n_cores, loci_per_batch, checkpoint = run)
     } else {
       .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
-                                 loci_per_batch = loci_per_batch)
+                                 loci_per_batch = loci_per_batch, checkpoint = run$run_id)
     }
   }
 
+  DBI::dbExecute(con,paste0("UPDATE _modseqr_runs SET phase='adjust' WHERE run_id=",.mod_qs(con,run$run_id)))
+  }
+  if (run$phase != "ready") DBI::dbWithTransaction(con, {
   # Coverage filter: drop loci that cannot support a meaningful comparison --
   # either group has no covered samples (num_samples_* is NULL) or fewer than
   # min_samples covered samples. This is applied BEFORE the BH step so that
@@ -494,11 +508,10 @@ calc_mod_diff <- function(mod_db,
     mod_diff_id, mod_diff_id, dbl_min, dbl_min
   ))
 
-  DBI::dbWithTransaction(con, {
-    if (DBI::dbExistsTable(con, requested_output)) DBI::dbRemoveTable(con, requested_output)
-    DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", mod_diff_id,
-      DBI::dbQuoteIdentifier(con, requested_output)))
+  DBI::dbExecute(con,paste0("UPDATE _modseqr_runs SET phase='ready' WHERE run_id=",.mod_qs(con,run$run_id)))
   })
+  .mod_batch_completed(run$run_id,"ready")
+  .mod_publish(con,run)
   mod_diff_table <- requested_output
 
   end_time <- Sys.time()

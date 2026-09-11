@@ -6,6 +6,9 @@
 
 This branch contains the scalability foundation: restartable SQL windows,
 bounded statistical batches, and corrected 0-based half-open summary coordinates.
+It also includes [external CH3 storage, reusable summaries, statistical recovery
+and bounded QC](review/scalability/STORAGE_RECOVERY_QC.md). New databases default
+to external storage; keep their source CH3 files available.
 Read the [migration notes](review/scalability/MIGRATION.md) before reusing an
 existing analysis. Whole-genome cohort capacity qualification is still pending.
 

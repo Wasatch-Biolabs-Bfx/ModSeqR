@@ -9,7 +9,12 @@ run_mod_qc(
   call_type = "positions",
   plot = TRUE,
   max_rows = NULL,
-  value = m_frac
+  value = m_frac,
+  input_table = call_type,
+  max_loci = 10000,
+  memory_mb = 256,
+  seed = 1,
+  missing = c("mean", "complete")
 )
 }
 \arguments{
@@ -19,13 +24,27 @@ run_mod_qc(
 
 \item{plot}{Logical; whether to generate plots. Defaults to TRUE.}
 
-\item{max_rows}{Optional maximum number of rows to use (sampling) for speed on large datasets.}
+\item{max_rows}{Legacy alias for max_loci; now selects complete shared loci, not rows.}
 
 \item{value}{Column to use for analyses that take a value input (e.g., correlations/PCA).
 Accepts a bare column name or a string. Default: m_frac.}
+
+\item{input_table}{Named source table; defaults to call_type. Raw calls use a
+validated position cache. Correlation and PCA share one panel.}
+
+\item{max_loci}{Maximum shared loci in the deterministic QC panel; default 10000.}
+
+\item{memory_mb}{R matrix planning allowance in MB; lowers the locus limit
+for large cohorts. Includes conservative buffer estimates, not a process RSS cap.}
+
+\item{seed}{Finite seed for deterministic SQL locus selection; default 1.}
+
+\item{missing}{PCA missing-value policy: mean (default) or complete.}
 }
 \value{
-Invisibly returns nothing; produces plots and console output.
+Invisibly, mod_db with last_result containing coverage, modification,
+  correlation, PCA and shared panel information. Distribution statistics use
+  all rows by default; only correlation and PCA use the bounded locus panel.
 }
 \description{
 This function serves as a wrapper for various quality control analyses on methylation data.
@@ -34,9 +53,9 @@ and performs principal component analysis (PCA).
 }
 \examples{
 \dontrun{
- mod_db <- system.file("my_data.mod.db", package = "MethylSeqR")
- run_mod_qc(mod_db, call_type = "positions")                 # uses m_frac
- run_mod_qc(mod_db, call_type = "regions", value = mh_frac)  # use mh_frac
+mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
+run_mod_qc(mod_db, call_type = "positions") # uses m_frac
+run_mod_qc(mod_db, call_type = "regions", value = mh_frac) # use mh_frac
 }
 
 }

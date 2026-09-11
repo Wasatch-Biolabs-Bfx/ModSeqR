@@ -20,7 +20,7 @@
 #'   is opened via internal helpers and closed on return.
 #' @param input_table Name of the source table containing call-level records (default \code{"calls"}).
 #'   Must include at least: \code{sample_name}, \code{chrom}, \code{start}, \code{call_code}.
-#' @param output_table Name of the destination positions table to create/extend (default \code{"positions"}).
+#' @param output_table Name of the destination positions table to create (default \code{"positions"}).
 #' @param chrs Optional character vector of chromosome filters. If \code{NULL} (default),
 #'   all chromosomes present in the data are used.
 #' @param samples Optional character vector of \code{sample_name}s to include. If \code{NULL},
@@ -33,21 +33,27 @@
 #'   \code{c_counts} and \code{c_frac}).
 #' @param min_num_calls Minimum total calls required at a position to be written (default \code{1}).
 #' @param batch_size Ignored. Kept for backward compatibility. The function now
-#'   inserts directly per chromosome and issues a \code{CHECKPOINT} after each
-#'   sample, making row-level batching unnecessary.
-#' @param overwrite If \code{TRUE} and \code{output_table} exists, it is dropped before writing.
+#'   commits one sample/chromosome partition at a time.
+#' @param overwrite Permit atomic replacement of an existing output after success.
+#'   Previous data are retained under a versioned name. FALSE rejects replacement.
 #'
+#' @param reuse Reuse a completed matching summary after validating its input and output.
+#' @param resume Resume committed sample/chromosome partitions after interruption.
+#' @section Recovery and reuse:
+#' Matching completed summaries are reused after input/output validation.
+#' Each sample/chromosome partition commits its rows and completion marker together.
+#' Repeat the same call after interruption to resume. Changed input or parameters
+#' require a new output name or resume=FALSE. See \code{\link{get_mod_run_status}}.
 #' @details
 #' The function:
 #' \enumerate{
 #'   \item Determines the list of samples to process (all by default, or the intersection with \code{samples}).
 #'   \item For each sample, iterates chromosome by chromosome and inserts directly
-#'         into \code{output_table} using a single CTE that aggregates per position
+#'         into a persistent recovery table using a CTE that aggregates per position
 #'         (\code{num_calls}, \code{<label>_counts}, \code{<label>_frac}).
-#'         A \code{CHECKPOINT} is issued after each sample to flush completed work
-#'         to disk and release memory before moving to the next.
+#'         A \code{CHECKPOINT} follows each partition; unfinished partitions restart.
 #'   \item Pre-creates the \code{output_table} schema with the appropriate dynamic columns.
-#'         \code{end} is set equal to \code{start}.
+#'         \code{end} is set to \code{start + 1}.
 #' }
 #' Positions with \code{num_calls < min_num_calls} are skipped. Chromosome filtering is done in SQL.
 #'
@@ -72,9 +78,9 @@
 #'
 #' # Restrict to specific samples and chromosomes, require at least 5 calls:
 #' summarize_mod_positions(
-#'   mod_db       = "my_db.mod.db",
-#'   samples      = c("Cortical_Neurons","Astrocytes"),
-#'   chrs         = c("chr1","chrX"),
+#'   mod_db = "my_db.mod.db",
+#'   samples = c("Cortical_Neurons", "Astrocytes"),
+#'   chrs = c("chr1", "chrX"),
 #'   min_num_calls = 5
 #' )
 #'
@@ -86,10 +92,10 @@
 #'   unmod_label  = "u"
 #' )
 #'
-#' # Recreate positions table (drop if exists):
+#' # Recompute positions while retaining the previous version:
 #' summarize_mod_positions(
-#'   mod_db       = "my_db.mod.db",
-#'   overwrite    = TRUE
+#'   mod_db = "my_db.mod.db",
+#'   overwrite = TRUE, reuse = FALSE
 #' )
 #' }
 #'
@@ -107,121 +113,83 @@
 #'
 #' @export
 
-summarize_mod_positions <- function(mod_db,
-                                    input_table  = "calls",
-                                    output_table = "positions",
-                                    chrs = NULL,
-                                    samples = NULL,             # NULL = all samples
-                                    mod_code    = c("m", "h", "m + h"),
-                                    unmod_code  = "-",
-                                    unmod_label = "c",
-                                    min_num_calls = 1,
-                                    batch_size = NULL,
-                                    overwrite = TRUE)
-{
-  start_time <- Sys.time()
-  mod_db <- ModSeqR:::.modhelper_connectDB(mod_db)
-  
-  in_id  <- as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), input_table))
-  out_id <- as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), output_table))
-  
-  if (DBI::dbExistsTable(.get_con(mod_db), output_table) && overwrite)
-    DBI::dbRemoveTable(.get_con(mod_db), output_table)
-  
-  # Determine sample list
-  samp_query <- sprintf("SELECT DISTINCT sample_name FROM %s WHERE sample_name IS NOT NULL", in_id)
-  all_samps <- DBI::dbGetQuery(.get_con(mod_db), samp_query)[,1]
-  if (!is.null(samples)) {
-    all_samps <- intersect(all_samps, samples)
-  }
-  if (length(all_samps) == 0) stop("No samples found.")
-  
-  specs   <- .parse_mod_specs(mod_code)
-  cntsql  <- .build_pos_count_sql(unmod_code, unmod_label, specs)
-  countsS <- cntsql$select_counts_pos
-  labels  <- cntsql$labels_all
-  
-  # Pre-create schema once with dynamic columns
-  count_nulls <- paste(sprintf("CAST(NULL AS BIGINT) AS %s_counts", labels), collapse = ",\n      ")
-  frac_nulls  <- paste(sprintf("CAST(NULL AS DOUBLE) AS %s_frac", labels),  collapse = ",\n      ")
-  schema_sql <- glue::glue("
-    CREATE TABLE IF NOT EXISTS {out_id} AS
-    SELECT
-      CAST(NULL AS VARCHAR) AS sample_name,
-      CAST(NULL AS VARCHAR) AS chrom,
-      CAST(NULL AS BIGINT)  AS start,
-      CAST(NULL AS BIGINT)  AS \"end\",
-      CAST(NULL AS BIGINT)  AS num_calls,
-      {count_nulls},
-      {frac_nulls}
-    WHERE 1=0;
-  ")
-  DBI::dbExecute(.get_con(mod_db), schema_sql)
-  
-  # If no chromosomes specified, use all unique chroms in the data
-  if (is.null(chrs)) {
-    chrs <- DBI::dbGetQuery(
-      .get_con(mod_db),
-      sprintf("SELECT DISTINCT chrom FROM %s ORDER BY chrom", in_id)
-    )[, 1]
-  }
-  
-  chr_clause <- .chrom_filter_sql(chrs)
-
-  # Build fraction expressions referencing CTE alias columns
-  count_cols <- paste(sprintf("%s_counts", labels), collapse = ", ")
-  frac_cols  <- paste(sprintf(
-    "CASE WHEN num_calls = 0 THEN NULL ELSE %s_counts * 1.0 / num_calls END AS %s_frac",
-    labels, labels), collapse = ",\n          ")
-
-  # Process each sample, one chromosome at a time, inserting directly into output.
-  # No staging table needed — a single CTE handles the aggregation per chunk.
-  # CHECKPOINT after each sample releases memory before moving on.
-  for (samp in all_samps) {
-    samp_esc <- gsub("'", "''", samp)
-
-    chrom_q <- glue::glue("\
-      SELECT DISTINCT chrom
-      FROM {in_id}
-      WHERE sample_name = '{samp_esc}' AND start >= 0{chr_clause}
-      ORDER BY chrom
-    ")
-    sample_chroms <- DBI::dbGetQuery(.get_con(mod_db), chrom_q)[, 1]
-    if (length(sample_chroms) == 0) next
-
-    for (chr in sample_chroms) {
-      chr_esc <- gsub("'", "''", chr)
-      DBI::dbExecute(.get_con(mod_db), sprintf(
-        "INSERT INTO %s
-         WITH agg AS (
-           SELECT sample_name, chrom, start,
-             COUNT(*) AS num_calls,
-             %s
-           FROM %s
-           WHERE sample_name = '%s' AND chrom = '%s' AND start >= 0
-           GROUP BY sample_name, chrom, start
-           HAVING COUNT(*) >= %d
-         )
-         SELECT sample_name, chrom, start, start + 1 AS \"end\", num_calls,
-           %s,
-           %s
-         FROM agg",
-        out_id, countsS, in_id, samp_esc, chr_esc, min_num_calls,
-        count_cols, frac_cols
-      ))
+summarize_mod_positions <- function(
+  mod_db, input_table = "calls", output_table = "positions",
+  chrs = NULL, samples = NULL, mod_code = c("m", "h", "m + h"), unmod_code = "-",
+  unmod_label = "c", min_num_calls = 1, batch_size = NULL, overwrite = TRUE,
+  reuse = TRUE, resume = TRUE
+) {
+  mod_db <- .modhelper_connectDB(mod_db)
+  con <- .get_con(mod_db)
+  .modhelper_check_cols(con, input_table, c("sample_name", "chrom", "start", "call_code"))
+  for (nm in c("chrs", "samples")) {
+    x <- get(nm)
+    if (!is.null(x) && (!is.character(x) || !length(x) || anyNA(x) || any(!nzchar(x)))) {
+      stop(nm, " must be NULL or a nonempty character vector.")
     }
-
-    DBI::dbExecute(.get_con(mod_db), "CHECKPOINT")
-    message("  Sample '", samp, "' done")
   }
-  
-  end_time <- Sys.time()
-  message("Positions table created as ", output_table,
-          " (", round(as.numeric(end_time - start_time, "secs"), 1), "s).")
-  
-  mod_db$last_result <- dplyr::tbl(.get_con(mod_db), output_table) |>
-    dplyr::count(sample_name) |>
-    dplyr::collect()
+  min_num_calls <- .window_integer(min_num_calls, "min_num_calls")
+  cnt <- .build_pos_count_sql(unmod_code, unmod_label, .parse_mod_specs(mod_code))
+  labels <- cnt$labels_all
+  if (anyDuplicated(labels) || any(!grepl("^[A-Za-z][A-Za-z0-9_]*$", labels))) stop("Invalid modification labels.")
+  run <- .mod_start_run(
+    mod_db, "positions", input_table, output_table,
+    list(
+      chrs = sort(chrs), samples = sort(samples), mod_code = mod_code, unmod_code = unmod_code,
+      unmod_label = unmod_label, min_num_calls = min_num_calls
+    ), resume, reuse, overwrite
+  )
+  if (run$reused) {
+    message("Reusing positions: ", output_table)
+  } else {
+    on.exit(.mod_fail_run(con, run), add = TRUE)
+    qi <- function(x) .mod_qi(con, x)
+    qs <- function(x) .mod_qs(con, x)
+    where <- "start >= 0 AND sample_name IS NOT NULL AND chrom IS NOT NULL"
+    if (!is.null(samples)) where <- paste0(where, " AND sample_name IN (", paste(qs(samples), collapse = ","), ")")
+    if (!is.null(chrs)) where <- paste0(where, " AND chrom IN (", paste(qs(chrs), collapse = ","), ")")
+    src <- paste("SELECT * FROM", qi(input_table), "WHERE", where)
+    parts <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT sample_name::VARCHAR sample_name, chrom::VARCHAR chrom FROM (", src, ") s ORDER BY 1,2"))
+    fields <- paste(paste0(qi(paste0(labels, "_counts")), " BIGINT, ", qi(paste0(labels, "_frac")), " DOUBLE"), collapse = ",")
+    DBI::dbExecute(con, paste0(
+      "CREATE TABLE IF NOT EXISTS ", qi(run$result_table),
+      " (sample_name VARCHAR,chrom VARCHAR,start BIGINT,\"end\" BIGINT,num_calls BIGINT,", fields, ")"
+    ))
+    counts <- paste(qi(paste0(labels, "_counts")), collapse = ",")
+    # Explicit column names keep the schema independent of count/fraction ordering.
+    outcols <- paste(qi(c("sample_name", "chrom", "start", "end", "num_calls", paste0(labels, "_counts"), paste0(labels, "_frac"))), collapse = ",")
+    fractions <- paste(paste0(qi(paste0(labels, "_counts")), "*1.0/num_calls"), collapse = ",")
+    for (i in seq_len(nrow(parts))) {
+      unit <- .window_signature(as.list(parts[i, ]))
+      if (.mod_job_done(con, run$run_id, unit)) next
+      message("Positions: ", parts$sample_name[i], ", ", parts$chrom[i], " (", i, "/", nrow(parts), ")")
+      DBI::dbWithTransaction(con, {
+        DBI::dbExecute(con, sprintf(
+          "INSERT INTO %s (%s) WITH agg AS (
+          SELECT sample_name,chrom,start,COUNT(*) num_calls,%s FROM (%s) s
+          WHERE sample_name=%s AND chrom=%s GROUP BY sample_name,chrom,start HAVING COUNT(*) >= %s)
+          SELECT sample_name,chrom,start,start+1,num_calls,%s,%s FROM agg",
+          qi(run$result_table), outcols, cnt$select_counts_pos, src, qs(parts$sample_name[i]), qs(parts$chrom[i]),
+          .window_num(min_num_calls), counts, fractions
+        ))
+        .mod_job_finish(con, run$run_id, unit)
+      })
+      .mod_batch_completed(run$run_id, unit)
+      DBI::dbExecute(con, "CHECKPOINT")
+    }
+    .mod_publish(con, run)
+  }
   mod_db$current_table <- output_table
+  mod_db$last_result <- DBI::dbGetQuery(con, paste("SELECT sample_name,COUNT(*) n FROM", .mod_qi(con, output_table), "GROUP BY sample_name ORDER BY sample_name"))
   invisible(mod_db)
+}
+
+.mod_cached_positions <- function(mod_db, input_table, mod_code, unmod_code, unmod_label, chrs = NULL, samples = NULL) {
+  con <- .get_con(mod_db)
+  key <- .mod_key(con, list(input_table, .mod_input_signature(con, input_table), mod_code, unmod_code, unmod_label, sort(chrs), sort(samples)))
+  name <- paste0("cache_positions_", key)
+  summarize_mod_positions(mod_db,
+    input_table = input_table, output_table = name, chrs = chrs, samples = samples,
+    mod_code = mod_code, unmod_code = unmod_code, unmod_label = unmod_label, reuse = TRUE
+  )
 }

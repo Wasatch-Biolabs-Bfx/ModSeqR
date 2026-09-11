@@ -150,7 +150,16 @@ rename_mod_samples <- function(mod_db,
     WHERE t.sample_name = m.old;
   ", tbl_id)
 
-  n_changed <- DBI::dbExecute(.get_con(mod_db), sql_update)
+  con <- .get_con(mod_db)
+  if (table_name == "calls" && DBI::dbExistsTable(con,"_modseqr_sources")) {
+    sql_update <- sub(paste0("UPDATE ",tbl_id," AS t"),"UPDATE _modseqr_sources AS t",sql_update,fixed=TRUE)
+  }
+  n_changed <- DBI::dbWithTransaction(con, {
+    n <- DBI::dbExecute(con,sql_update)
+    if (table_name == "calls" && DBI::dbExistsTable(con,"_modseqr_sources")) .mod_source_view(con)
+    .mod_stale_descendants(con,table_name)
+    n
+  })
   DBI::dbExecute(.get_con(mod_db), "DROP TABLE IF EXISTS temp_sample_map;")
 
   # ---- preview after (single stream) -------------------------------------------

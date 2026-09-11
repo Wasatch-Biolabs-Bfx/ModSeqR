@@ -20,7 +20,7 @@ plot_mod_cov(
 Default is \code{"positions"}.}
 
 \item{plot}{Logical, if \code{TRUE}, the function will generate a histogram of
-the coverage data. Default is \code{FALSE}.}
+the coverage data. Default is \code{TRUE}.}
 
 \item{save_path}{Pathway to save the plot to. Usually .pdf or .png.}
 
@@ -29,7 +29,7 @@ the coverage data. Default is \code{FALSE}.}
 \item{call_type}{Deprecated. Use \code{input_table} instead.}
 }
 \value{
-Invisibly returns the \code{"mod_db"} object (connection closed on return). Prints
+Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints
   summary statistics when \code{plot = FALSE}, or a histogram when \code{plot = TRUE}.
   \code{last_result} is set to the \code{ggplot} object when \code{plot = TRUE}.
 }
@@ -38,14 +38,21 @@ This function calculates and optionally plots statistics for coverage data from
 methylation sequencing experiments. It can handle both positional and regional
 methylation data.
 }
+\section{Bounded distributions}{
+
+Counts, moments and histogram bins are aggregated in DuckDB. Quantiles are
+approximate. With plot=FALSE, last_result contains summary, quantiles and bins;
+with plot=TRUE, these are attached to the plot as its statistics attribute.
+}
+
 \examples{
 \dontrun{
- # Requires an existing database with a positions table.
- mod_db <- connect_mod_db("my_data.mod.db")
+# Requires an existing database with a positions table.
+mod_db <- connect_mod_db("my_data.mod.db")
 
- # Get coverage statistics for the 'positions' input table without plotting
- plot_mod_cov(mod_db = mod_db, input_table = "positions", plot = FALSE)
- disconnect_mod_db(mod_db)
+# Get coverage statistics for the 'positions' input table without plotting
+plot_mod_cov(mod_db = mod_db, input_table = "positions", plot = FALSE)
+disconnect_mod_db(mod_db)
 }
 
 }

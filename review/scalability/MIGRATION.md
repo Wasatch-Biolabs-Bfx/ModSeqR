@@ -2,7 +2,7 @@
 
 The subsequent [statistical optimization](NUMERICS.md) replaces logistic model fitting with a direct calculation and compiles beta-binomial batches. Source installation now needs Rcpp and a C++17 compiler. Beta-binomial output gains fit-status and convergence columns; failed fits have missing p-values, and constant loci have p=1 with undefined dispersion. Numerical differences from the old optimizer are possible. Use separate named outputs when comparing versions.
 
-This branch is development version **2.0.0.9000**. It implements the first execution changes from the scalability plan. It is not a production-qualified 100-vs-100 release.
+This branch is development version **2.0.0.9000**. It implements the execution foundation plus [external storage, reusable summaries, statistical recovery and bounded QC](STORAGE_RECOVERY_QC.md). It is not a production-qualified 100-vs-100 release.
 
 ## Preserve an existing analysis
 
@@ -10,7 +10,7 @@ Close the connection and copy the original database before trying the developmen
 
 Rebuild position summaries from raw calls. New positions represent anchored bases as `[start, start+1)`, including position zero. New windows use `[k*step, k*step+width)` on a zero-origin grid. Region membership includes the annotation start and excludes its end. Legacy positions may already have discarded start-zero calls; old counts cannot recover these observations. Raw CH3 coordinates are unchanged.
 
-Do not combine legacy and corrected window results as if they used the same grid. Rerun downstream comparisons and classifications after changing their source summaries. This milestone records window-run coordinates and versions; general dependency marking across every public function remains planned.
+Do not combine legacy and corrected window results as if they used the same grid. Rerun downstream comparisons and classifications after changing their source summaries. Managed position/window/region/QC/statistical runs now track versions and stale dependencies; coverage of every public function remains planned.
 
 ## Bounded and restartable windows
 
@@ -51,7 +51,7 @@ mod_db <- calc_mod_diff(mod_db,
 
 All selected observations at a locus stay together. Numerical batches are limited by `loci_per_batch`, with an additional nominal 250,000 sample-locus row cap based on distinct sample count. Inputs are expected to contain one row per sample/locus; duplication must not be used to represent additional biological replicates. A single locus's sample observations cannot be split. SQL methods write directly to the database. R methods collect a batch. Parallel workers spill to separate scratch directories, share the configured engine allowance with the parent, and return Parquet paths rather than entire result frames.
 
-Chromosome input clustering and global BH adjustment still use disk-backed SQL stages. No change to test selection or per-locus statistical definitions is intended, apart from fixing the invalid logistic null design. Global BH is performed after combining all batches. Interrupted differential tests currently restart from the beginning; previous successful output remains intact until replacement succeeds.
+Chromosome input clustering and global BH adjustment still use disk-backed SQL stages. No change to test selection or per-locus statistical definitions is intended, apart from fixing the invalid logistic null design. Global BH is performed after combining all batches. Interrupted differential tests now resume committed locus batches. Parallel input and worker databases live beside the main database until success. Global correction has a separate recovery phase; previous successful output remains intact until replacement succeeds.
 
 The engine allowance is not an aggregate process RSS cap. R, Arrow and worker runtime allocations require additional headroom. The default engine budget is approximately 50% of detected physical RAM and up to four threads. Scratch now defaults beside the database (`<database>.scratch`); explicitly select a disk-backed volume on systems with RAM-backed filesystems. Container-aware global resource accounting remains planned.
 
@@ -66,4 +66,4 @@ The engine allowance is not an aggregate process RSS cap. R, Arrow and worker ru
 
 ## Still to implement and validate
 
-The broader project-folder packaging/migration utility, general result lineage/staleness, resource limits across multiple open databases, finer prefix preparation checkpoints, adaptive boundary refinement with region-level inference, region-only fragment voting, complete paired/repeated-measures models, empirical-Bayes integration, scalable QC/PCA and whole-genome capacity qualification remain in the plan. This commit does not implement or validate those later stages.
+Project-folder packaging/migration, lineage across all legacy functions, resource limits across multiple open databases, finer prefix preparation checkpoints, adaptive boundary refinement with region-level inference, region-only fragment voting, paired/repeated-measures models, empirical-Bayes integration and whole-genome capacity qualification remain in the plan. See [storage and QC migration details](STORAGE_RECOVERY_QC.md) for the new defaults, missing-value policies, source relocation, reuse and recovery APIs.

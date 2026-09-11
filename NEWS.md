@@ -1,5 +1,10 @@
 # ModSeqR 2.0.0.9000 — scalability foundation (development)
 
+- Default to external CH3 views with explicit sample-file pruning, immutable-source manifests, checksum verification/relocation and opt-in materialized storage. Reject nonempty import destinations.
+- Reuse validated position/window/region summaries and shared raw-to-position caches. Preserve prior versions; track managed dependency staleness and expose `get_mod_run_status()`.
+- Resume statistical locus batches, durable parallel workers and transactional global correction after interruption. Commit results with job markers; retain previous output until success.
+- Aggregate QC distributions and CH3 coverage in SQL. Share deterministic, memory-budgeted locus panels across correlation/PCA. Preserve missingness, expose PCA imputation policy and honor `plot=FALSE`. Case/control density now uses a bounded SQL histogram. See `review/scalability/STORAGE_RECOVERY_QC.md` for migration details.
+
 - Compute `log_reg` from SQL-aggregated group counts and a vectorized binomial likelihood-ratio calculation; remove two iterative GLM fits per locus.
 - Fit `beta_bin` batches in C++ using R's L-BFGS-B optimizer, analytical gradients, cached likelihood constants and per-fit workspace release. Add `lrt_stat`, `fit_status`, `null_convergence` and `alt_convergence` to beta-binomial results; failed fits have missing p-values, and constant loci have p=1 with undefined dispersion. Numerical differences within optimizer tolerances are expected. The asymptotic test and parameter bounds are retained.
 - Source installation now requires Rcpp and a C++17 compiler. The R function signatures and bounded differential scheduler are unchanged.
@@ -15,7 +20,7 @@
 - Add regression coverage for exact counts, sparse grids, restart/rollback, input-change rejection, complete-locus batching, custom names, imports and connection lifetime.
 
 These changes do not yet implement the complete architecture, adaptive region
-refinement, region-only voting classifier, scalable QC, or new statistical designs.
+refinement, region-only voting classifier, or new statistical designs.
 
 # ModSeqR v1.3.1 Release Notes
 

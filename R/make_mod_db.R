@@ -5,8 +5,8 @@
 #' (expanded to all \code{*.ch3} files), or a **named character vector** where
 #' names are used as \code{sample_name}s in the output.
 #'
-#' The function opens a private DuckDB connection for the build, writes the
-#' \code{calls} table, then closes that connection and returns a
+#' The function opens a private DuckDB connection for the build, registers a
+#' \code{calls} view (or materialized table), closes that connection and returns a
 #' \emph{disconnected} \code{mod_db} object. The connection is opened lazily
 #' the first time a pipeline function is called, or explicitly via
 #' \code{\link{connect_mod_db}()}.
@@ -40,8 +40,11 @@
 #' @param temp_dir Directory DuckDB uses for spill-to-disk scratch files.
 #'   If \code{NULL}, a directory beside the database is used.
 #' @param batch_size Optional integer number of \code{.ch3} files to process per batch.
-#'   If \code{NULL}, all files are processed in one batch.
+#'   If \code{NULL}, all files are processed in one batch. Only used with materialized storage.
 #'
+#' @param storage External (default) creates a calls view over immutable CH3 files;
+#'   materialized copies filtered calls into DuckDB. External files must remain
+#'   available. Checksums are recorded once; ordinary access checks size/mtime.
 #' @details
 #' \strong{What it does}
 #' \itemize{
@@ -49,20 +52,21 @@
 #'         of source files and optional \code{sample_name}s.
 #'   \item Configures DuckDB resource limits (memory, threads, temp directory) at
 #'         connection time so spill-to-disk is active from the first query.
-#'   \item Drops any existing tables in the target DB.
-#'   \item Reads all input \code{.ch3} parquet files in a single pass and creates a
-#'         table \code{calls} with columns:
+#'   \item Rejects nonempty existing databases to preserve analyses.
+#'   \item Registers a persistent external view, or copies filtered calls with
+#'         materialized storage. The \code{calls} relation contains columns:
 #'         \code{sample_name}, \code{chrom}, \code{start}, \code{end}, \code{read_position},
 #'         \code{call_code}, \code{read_length}, \code{call_prob}, \code{base_qual}, \code{flag}.
 #'         When names are not given for inputs, \code{sample_name} defaults to the file stem.
-#'         File reading can be split into batches using \code{batch_size}.
+#'         Materialized imports can be split using \code{batch_size}. External creation
+#'         reads each file for its checksum, then scans filtered calls for sample counts.
 #'   \item Applies pushdown filters based on \code{chrom}, \code{min_read_length},
 #'         \code{min_call_prob}, \code{min_base_qual}, and \code{flag}.
 #' }
 #'
 #' \strong{Side effects and performance}
 #' \itemize{
-#'   \item Creates (or overwrites) a DuckDB file at \code{db_name}.
+#'   \item Creates a DuckDB file at \code{db_name}; rejects nonempty existing databases.
 #'   \item Uses a temp directory for DuckDB spills (controlled by \code{temp_dir}).
 #'   \item A temporary in-memory table \code{file_map} may be created for input mapping.
 #' }
@@ -133,8 +137,10 @@ make_mod_db <- function(ch3_files,
                         threads = NULL,
                         memory_limit = NULL,
                         temp_dir = NULL,
-                        batch_size = NULL)
+                        batch_size = NULL,
+                        storage = c("external", "materialized"))
 {
+  storage <- match.arg(storage)
   start_time <- Sys.time()
   if (length(ch3_files) == 0) stop("No files provided.")
 
@@ -211,10 +217,8 @@ make_mod_db <- function(ch3_files,
   con <- DBI::dbConnect(duckdb::duckdb(db_name, config = cfg), read_only = FALSE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
 
-  # Drop existing tables
-  for (tbl in DBI::dbListTables(con)) {
-    DBI::dbExecute(con, paste0("DROP TABLE ", DBI::dbQuoteIdentifier(con, tbl)))
-  }
+  if (length(DBI::dbListTables(con)))
+    stop("Target database already contains tables. Choose a new db_name to preserve existing analyses.")
 
   # --- small mapping table (path -> optional sample_name) -------------------------
   DBI::dbWriteTable(con, "file_map", df_files, temporary = TRUE, overwrite = TRUE)
@@ -277,6 +281,16 @@ make_mod_db <- function(ch3_files,
     collapse = ", "
   )
 
+  if (storage == "external") {
+    message("Registering external CH3 sources and checksums...")
+    records <- .mod_source_records(df_files$file, df_files$sample_name)
+    DBI::dbWithTransaction(con, {
+      DBI::dbWriteTable(con, "_modseqr_sources", records)
+      DBI::dbWriteTable(con, "_modseqr_source_settings", data.frame(
+        storage=storage, projection=wanted_sql, filter_sql=where_clause))
+      .mod_source_view(con)
+    })
+  } else {
   # --- create calls table schema once, then append file batches -------------------
   create_calls_sql <- glue::glue("
     CREATE TABLE calls AS
@@ -323,6 +337,8 @@ make_mod_db <- function(ch3_files,
       {where_clause}
     ")
     DBI::dbExecute(con, insert_sql)
+  }
+
   }
 
   # --- capture row counts before closing ------------------------------------------

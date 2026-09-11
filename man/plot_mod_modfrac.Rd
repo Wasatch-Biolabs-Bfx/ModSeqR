@@ -10,7 +10,8 @@ plot_mod_modfrac(
   plot = TRUE,
   save_path = NULL,
   max_rows = NULL,
-  call_type = NULL
+  call_type = NULL,
+  value = NULL
 )
 }
 \arguments{
@@ -19,16 +20,19 @@ plot_mod_modfrac(
 \item{input_table}{A string specifying the table name to retrieve data from.
 Default is \code{"positions"}.}
 
-\item{plot}{A logical value. If TRUE, a histogram of methylation values is plotted. Default is FALSE.}
+\item{plot}{A logical value. If TRUE, a histogram of methylation values is plotted. Default is TRUE.}
 
 \item{save_path}{Pathway to save the plot to. Usually .pdf or .png.}
 
 \item{max_rows}{The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.}
 
 \item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{value}{Optional fraction-column name as a string; defaults to mh_frac
+when available, otherwise m_frac. Reported distributions are percentages.}
 }
 \value{
-Invisibly returns the \code{"mod_db"} object (connection closed on return). Prints
+Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints
   summary statistics when \code{plot = FALSE}, or a histogram when \code{plot = TRUE}.
   \code{last_result} is set to the \code{ggplot} object when \code{plot = TRUE}.
 }
@@ -45,17 +49,23 @@ for either per base, per window, or per region. If `plot` is set to TRUE, it gen
 methylation values.
 }
 \note{
-The function auto-detects the table type from its columns to determine the appropriate
-axis labels and title.
+Missing and nonfinite fractions are omitted from distribution summaries.
 }
+\section{Bounded distributions}{
+
+Counts, moments and histogram bins are aggregated in DuckDB. Quantiles are
+approximate. With plot=FALSE, last_result contains summary, quantiles and bins;
+with plot=TRUE, these are attached to the plot as its statistics attribute.
+}
+
 \examples{
 \dontrun{
- # Requires an existing database with a positions table.
- mod_db <- connect_mod_db("my_data.mod.db")
+# Requires an existing database with a positions table.
+mod_db <- connect_mod_db("my_data.mod.db")
 
- # Get methylation statistics for the 'positions' input table without plotting
- plot_mod_modfrac(mod_db = mod_db, input_table = "positions", plot = FALSE)
- disconnect_mod_db(mod_db)
+# Get methylation statistics for the 'positions' input table without plotting
+plot_mod_modfrac(mod_db = mod_db, input_table = "positions", plot = FALSE)
+disconnect_mod_db(mod_db)
 }
 
 }

@@ -1,6 +1,6 @@
 # Scalability foundation implementation
 
-Follow-up: [direct logistic and compiled beta-binomial implementation](NUMERICS.md) records the subsequent numerical optimization, benchmarks and validation. The measurements below describe the earlier foundation milestone.
+Follow-up: [direct logistic and compiled beta-binomial implementation](NUMERICS.md) records the subsequent numerical optimization, benchmarks and validation. The subsequent [storage, recovery and QC milestone](STORAGE_RECOVERY_QC.md) adds external sources, validated summary reuse, statistical checkpoints and bounded QC. The measurements below describe the earlier foundation milestone.
 
 Prepared 11 September 2026 on branch `codex/scalability-foundation`, based on the fetched integration commit `02ae2637c983798cc0e5fe58c46d05290082b343`. That integration includes main commit `c87c41018c2e4bf0c8e1c2928baa6372c927616f`. The [review and plan](PLAN.md) records the original findings and the maintainer's decisions. This milestone implements the first execution changes; it does not complete the entire plan.
 
@@ -41,4 +41,4 @@ Raw results: [small probe](foundation-benchmark.csv), [large probe](foundation-b
 
 Prefix preparation is still one sample/chromosome SQL aggregation and sort; it relies on spilling and can fail when engine operators exceed the available budget. Differential input clustering and global BH adjustment also remain large SQL stages. The numerical row allowance assumes one row per sample/locus; duplicate inputs are not a supported representation of replication. R, Arrow, and worker runtime overhead sit outside the engine allowance.
 
-Differential analysis does not yet resume from completed batches. General result lineage and stale-result marking, recovery-data pruning, a project-folder migration utility, adaptive region boundaries and region-level inference, region-only fragment voting, paired/repeated/covariate models, empirical-Bayes integration, QC/PCA scalability, and whole-genome capacity qualification remain later milestones. See the implementation sequence and acceptance gates in [PLAN.md](PLAN.md).
+Statistical batch recovery, managed-result staleness and bounded QC have since been implemented; see the follow-up linked above. Lineage across all legacy functions, recovery-data pruning, a project-folder migration utility, adaptive region boundaries and region-level inference, region-only fragment voting, paired/repeated/covariate models, empirical-Bayes integration and whole-genome capacity qualification remain later milestones. See the implementation sequence and acceptance gates in [PLAN.md](PLAN.md).

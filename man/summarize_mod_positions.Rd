@@ -15,7 +15,9 @@ summarize_mod_positions(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  reuse = TRUE,
+  resume = TRUE
 )
 }
 \arguments{
@@ -25,7 +27,7 @@ is opened via internal helpers and closed on return.}
 \item{input_table}{Name of the source table containing call-level records (default \code{"calls"}).
 Must include at least: \code{sample_name}, \code{chrom}, \code{start}, \code{call_code}.}
 
-\item{output_table}{Name of the destination positions table to create/extend (default \code{"positions"}).}
+\item{output_table}{Name of the destination positions table to create (default \code{"positions"}).}
 
 \item{chrs}{Optional character vector of chromosome filters. If \code{NULL} (default),
 all chromosomes present in the data are used.}
@@ -45,10 +47,14 @@ Default: \code{c("m","h","m + h")}.}
 \item{min_num_calls}{Minimum total calls required at a position to be written (default \code{1}).}
 
 \item{batch_size}{Ignored. Kept for backward compatibility. The function now
-inserts directly per chromosome and issues a \code{CHECKPOINT} after each
-sample, making row-level batching unnecessary.}
+commits one sample/chromosome partition at a time.}
 
-\item{overwrite}{If \code{TRUE} and \code{output_table} exists, it is dropped before writing.}
+\item{overwrite}{Permit atomic replacement of an existing output after success.
+Previous data are retained under a versioned name. FALSE rejects replacement.}
+
+\item{reuse}{Reuse a completed matching summary after validating its input and output.}
+
+\item{resume}{Resume committed sample/chromosome partitions after interruption.}
 }
 \value{
 (Invisibly) a \code{"mod_db"} object pointing to the same DB file with
@@ -73,12 +79,11 @@ The function:
 \enumerate{
   \item Determines the list of samples to process (all by default, or the intersection with \code{samples}).
   \item For each sample, iterates chromosome by chromosome and inserts directly
-        into \code{output_table} using a single CTE that aggregates per position
+        into a persistent recovery table using a CTE that aggregates per position
         (\code{num_calls}, \code{<label>_counts}, \code{<label>_frac}).
-        A \code{CHECKPOINT} is issued after each sample to flush completed work
-        to disk and release memory before moving to the next.
+        A \code{CHECKPOINT} follows each partition; unfinished partitions restart.
   \item Pre-creates the \code{output_table} schema with the appropriate dynamic columns.
-        \code{end} is set equal to \code{start}.
+        \code{end} is set to \code{start + 1}.
 }
 Positions with \code{num_calls < min_num_calls} are skipped. Chromosome filtering is done in SQL.
 }
@@ -92,6 +97,14 @@ build combinations. Column labels are derived by removing spaces and \code{"+"}.
 }
 The unmodified class is controlled by \code{unmod_code} (e.g., \code{"-"}), with a column
 name prefix set by \code{unmod_label} (default \code{"c"} for \code{c_counts}, \code{c_frac}).
+}
+
+\section{Recovery and reuse}{
+
+Matching completed summaries are reused after input/output validation.
+Each sample/chromosome partition commits its rows and completion marker together.
+Repeat the same call after interruption to resume. Changed input or parameters
+require a new output name or resume=FALSE. See \code{\link{get_mod_run_status}}.
 }
 
 \section{Coordinates}{
@@ -112,9 +125,9 @@ summarize_mod_positions(
 
 # Restrict to specific samples and chromosomes, require at least 5 calls:
 summarize_mod_positions(
-  mod_db       = "my_db.mod.db",
-  samples      = c("Cortical_Neurons","Astrocytes"),
-  chrs         = c("chr1","chrX"),
+  mod_db = "my_db.mod.db",
+  samples = c("Cortical_Neurons", "Astrocytes"),
+  chrs = c("chr1", "chrX"),
   min_num_calls = 5
 )
 
@@ -126,10 +139,10 @@ summarize_mod_positions(
   unmod_label  = "u"
 )
 
-# Recreate positions table (drop if exists):
+# Recompute positions while retaining the previous version:
 summarize_mod_positions(
-  mod_db       = "my_db.mod.db",
-  overwrite    = TRUE
+  mod_db = "my_db.mod.db",
+  overwrite = TRUE, reuse = FALSE
 )
 }
 

@@ -215,7 +215,7 @@ test_that("a failed differential replacement preserves prior output and custom t
   expect_error(calc_mod_diff(db, input_table = "p", output_table = "temp_user_output",
     cases = "case", controls = "ctrl", calc_type = "invalid"), "Unknown")
   expect_equal(DBI::dbReadTable(.get_con(db), "temp_user_output")$previous, 42L)
-  calc_mod_diff(db, input_table = "p", output_table = "temp_user_output", cases = "case", controls = "ctrl")
+  calc_mod_diff(db, input_table = "p", output_table = "temp_user_output", cases = "case", controls = "ctrl", resume = FALSE)
   expect_true(DBI::dbExistsTable(.get_con(db), "temp_user_output"))
   expect_equal(nrow(DBI::dbReadTable(.get_con(db), "temp_user_output")), 1L)
 })

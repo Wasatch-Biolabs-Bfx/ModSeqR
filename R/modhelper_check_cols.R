@@ -11,6 +11,7 @@
 #' @keywords internal
 
 .modhelper_check_cols <- function(con, table_name, required_cols) {
+  if (identical(table_name,"calls")) .mod_assert_sources(con)
   present <- DBI::dbListFields(con, table_name)
   missing <- setdiff(required_cols, present)
   if (length(missing) > 0) {
@@ -37,6 +38,7 @@
 #' @keywords internal
 
 .modhelper_detect_table_type <- function(con, table_name) {
+  if (identical(table_name,"calls")) .mod_assert_sources(con)
   cols <- DBI::dbListFields(con, table_name)
   if ("meth_diff"   %in% cols) return("mod_diff")
   if ("region_name" %in% cols) return("regions")

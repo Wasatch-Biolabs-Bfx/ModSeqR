@@ -28,8 +28,8 @@ If \code{NULL}, no threshold lines are drawn.}
 (default \code{"turbo"}). Other options include \code{"viridis"}, \code{"plasma"},
 \code{"cividis"}, etc.}
 
-\item{n_kde}{Integer. Grid resolution passed to \code{MASS::kde2d} (default \code{250}).
-Higher values produce a smoother surface at the cost of speed.}
+\item{n_kde}{Integer. Histogram grid resolution (legacy name), default 250,
+maximum 500. At most n_kde squared cells are transferred to R.}
 
 \item{table}{Deprecated. Use \code{table_name} instead.}
 }
@@ -41,12 +41,12 @@ Invisibly returns the \code{"mod_db"} object (connection closed on return). The 
 \description{
 Generates a 2-D density heatmap of `mh_frac_case` vs `mh_frac_control` methylation
 fractions from a differential-methylation table in a DuckDB database.
-Density is estimated with \code{MASS::kde2d} and rendered as a raster layer.
+Density is a SQL-aggregated 2-D histogram rendered as a raster layer.
 Optional threshold lines can be drawn above and below the identity line.
 }
 \details{
-The function pulls \code{mh_frac_case} and \code{mh_frac_control} from \code{table_name},
-estimates a 2-D kernel density with \code{MASS::kde2d} on the unit square \code{[0,1]²},
+The function bins paired fractions in SQL on the unit square \code{[0,1]²},
+normalizes bin counts to density,
 and renders the surface using \code{geom_raster}. A solid black identity line
 (\code{y = x}) is overlaid for reference. If \code{thresh} is non-\code{NULL},
 dashed red lines are added at \code{y = x ± t} for each value \code{t} in

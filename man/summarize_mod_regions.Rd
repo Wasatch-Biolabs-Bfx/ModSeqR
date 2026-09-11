@@ -17,7 +17,10 @@ summarize_mod_regions(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  use_cache = TRUE,
+  reuse = TRUE,
+  resume = TRUE
 )
 }
 \arguments{
@@ -25,7 +28,8 @@ summarize_mod_regions(
 A connection is opened via internal helpers and cleaned on return.}
 
 \item{input_table}{Source table containing call-level records (default \code{"calls"}).
-Must contain at least: \code{sample_name}, \code{chrom}, \code{start}, \code{end}, \code{call_code}.}
+Also accepts position counts with sample_name, chrom, start, num_calls and
+the selected modification count columns. Overlapping windows are not position inputs.}
 
 \item{output_table}{Destination table name (default \code{"regions"}).}
 
@@ -56,7 +60,14 @@ all samples present in \code{input_table} are processed.}
 processes one chromosome at a time (positions and annotation), issuing a
 \code{CHECKPOINT} after each sample, so manual batching is unnecessary.}
 
-\item{overwrite}{If \code{TRUE} and \code{output_table} exists, it is dropped before writing.}
+\item{overwrite}{Permit atomic replacement of an existing output after success.
+Previous data are retained under a versioned name. FALSE rejects replacement.}
+
+\item{use_cache}{Reuse validated per-position counts for raw inputs, default TRUE.}
+
+\item{reuse}{Reuse a matching completed region summary after validation.}
+
+\item{resume}{Resume committed sample/chromosome partitions after interruption.}
 }
 \value{
 (Invisibly) a \code{"mod_db"} object pointing to the same DB file with
@@ -88,7 +99,7 @@ The function:
   \item For each sample, iterates chromosome by chromosome: aggregates positions into a
         persistent staging table (not a temporary table, so DuckDB can page it to disk),
         then immediately joins to the annotation for that chromosome and inserts results
-        into \code{output_table}. A \code{CHECKPOINT} is issued after each sample.
+        into a recovery table. Results replace the public output only after success.
 }
 }
 \section{How modification codes work}{
@@ -99,6 +110,14 @@ removing spaces and \code{"+"} (e.g. \code{"m + h"} → \code{"mh"}). For each
 label the table includes \code{<label>_counts} and \code{<label>_frac}. The
 unmodified class is defined by \code{unmod_code} (default \code{"-"}), named
 using \code{unmod_label} (default \code{"c"} → \code{c_counts}, \code{c_frac}).
+}
+
+\section{Recovery and reuse}{
+
+Matching completed summaries are reused after input/output validation.
+Each sample/chromosome partition commits its rows and completion marker together.
+Repeat the same call after interruption to resume. Changed input or parameters
+require a new output name or resume=FALSE. See \code{\link{get_mod_run_status}}.
 }
 
 \section{Coordinates}{
@@ -116,12 +135,12 @@ summarize_mod_regions(
   region_file = "islands_hg38.bed"
 )
 
-# Novel 'a' code and m+h combination, left join to keep empty regions
+# Novel 'a' code and m+h combination, annotation-preserving right join
 summarize_mod_regions(
   mod_db      = "my_db.mod.db",
   region_file = "islands_hg38.csv",
   mod_code    = c("a","m + h"),
-  join        = "left",
+  join        = "right",
   min_num_calls = 10
 )
 }

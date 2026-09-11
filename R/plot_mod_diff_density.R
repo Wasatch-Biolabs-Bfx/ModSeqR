@@ -2,7 +2,7 @@
 #'
 #' Generates a 2-D density heatmap of `mh_frac_case` vs `mh_frac_control` methylation
 #' fractions from a differential-methylation table in a DuckDB database.
-#' Density is estimated with \code{MASS::kde2d} and rendered as a raster layer.
+#' Density is a SQL-aggregated 2-D histogram rendered as a raster layer.
 #' Optional threshold lines can be drawn above and below the identity line.
 #'
 #' @param mod_db A path to the modification DuckDB database, or an open database connection object.
@@ -15,8 +15,8 @@
 #' @param palette A string specifying the viridis color palette for density shading
 #'   (default \code{"turbo"}). Other options include \code{"viridis"}, \code{"plasma"},
 #'   \code{"cividis"}, etc.
-#' @param n_kde Integer. Grid resolution passed to \code{MASS::kde2d} (default \code{250}).
-#'   Higher values produce a smoother surface at the cost of speed.
+#' @param n_kde Integer. Histogram grid resolution (legacy name), default 250,
+#'   maximum 500. At most n_kde squared cells are transferred to R.
 #' @param table Deprecated. Use \code{table_name} instead.
 #'
 #' @return Invisibly returns the \code{"mod_db"} object (connection closed on return). The plot
@@ -24,8 +24,8 @@
 #'   object.
 #'
 #' @details
-#' The function pulls \code{mh_frac_case} and \code{mh_frac_control} from \code{table_name},
-#' estimates a 2-D kernel density with \code{MASS::kde2d} on the unit square \code{[0,1]²},
+#' The function bins paired fractions in SQL on the unit square \code{[0,1]²},
+#' normalizes bin counts to density,
 #' and renders the surface using \code{geom_raster}. A solid black identity line
 #' (\code{y = x}) is overlaid for reference. If \code{thresh} is non-\code{NULL},
 #' dashed red lines are added at \code{y = x ± t} for each value \code{t} in
@@ -63,26 +63,23 @@ plot_mod_diff_density <- function(mod_db,
   # Check required columns
   .modhelper_check_cols(.get_con(mod_db), table_name, c("mh_frac_case", "mh_frac_control"))
 
-  df <- dplyr::tbl(.get_con(mod_db), table_name) |>
-    dplyr::select(mh_frac_case, mh_frac_control) |>
-    dplyr::filter(!is.na(mh_frac_case), !is.na(mh_frac_control)) |>
-    dplyr::collect()
-
-  if (nrow(df) < 20) stop("Too few points to draw a density surface.")
-
-  # ── KDE surface  ---------------------------------------------------------
-  kd <- MASS::kde2d(df$mh_frac_case, df$mh_frac_control,
-                    n    = n_kde,
-                    lims = c(0, 1, 0, 1))
-
-  surf <- expand.grid(x = kd$x, y = kd$y)
-  surf$z <- as.vector(kd$z)
+  n_kde <- .window_integer(n_kde,"n_kde",500)
+  con <- .get_con(mod_db)
+  bins <- DBI::dbGetQuery(con,sprintf("SELECT
+    LEAST(%s-1,FLOOR(mh_frac_case*%s))::INTEGER i,
+    LEAST(%s-1,FLOOR(mh_frac_control*%s))::INTEGER j,COUNT(*) n
+    FROM %s WHERE mh_frac_case BETWEEN 0 AND 1 AND mh_frac_control BETWEEN 0 AND 1
+    GROUP BY i,j",n_kde,n_kde,n_kde,n_kde,.mod_qi(con,table_name)))
+  if(!nrow(bins)) stop("No finite fractions in [0,1] to plot.")
+  surf <- expand.grid(i=0:(n_kde-1),j=0:(n_kde-1))
+  surf$x <- (surf$i+.5)/n_kde; surf$y <- (surf$j+.5)/n_kde; surf$z <- 0
+  surf$z[bins$i+bins$j*n_kde+1] <- bins$n/sum(bins$n)*n_kde^2
 
   # ── base plot  -----------------------------------------------------------
   p <- ggplot2::ggplot(surf, ggplot2::aes(x, y, fill = z)) +
     ggplot2::geom_raster(interpolate = TRUE) +
     ggplot2::scale_fill_viridis_c(
-      option = palette, name = "Density", guide = "colourbar"
+      option = palette, name = "Binned density", guide = "colourbar"
     ) +
     ggplot2::geom_abline(slope = 1, intercept = 0, colour = "black")
 

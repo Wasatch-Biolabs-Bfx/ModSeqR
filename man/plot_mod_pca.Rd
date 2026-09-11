@@ -10,7 +10,14 @@ plot_mod_pca(
   value = mh_frac,
   save_path = NULL,
   max_rows = NULL,
-  call_type = NULL
+  call_type = NULL,
+  max_loci = 10000,
+  memory_mb = 256,
+  seed = 1,
+  panel = NULL,
+  plot = TRUE,
+  missing = c("mean", "complete"),
+  components = 10
 )
 }
 \arguments{
@@ -25,15 +32,32 @@ name or a single string. Default: `mh_frac`.}
 
 \item{save_path}{Path to save the plot (e.g., .pdf or .png). If NULL, the plot is not saved.}
 
-\item{max_rows}{Optional maximum number of rows to sample from the table (for speed on large datasets).}
+\item{max_rows}{Legacy alias for max_loci; now selects complete shared loci, not rows.}
 
 \item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{max_loci}{Maximum shared loci in the deterministic QC panel; default 10000.}
+
+\item{memory_mb}{R matrix planning allowance in MB; lowers the locus limit
+for large cohorts. Includes conservative buffer estimates, not a process RSS cap.}
+
+\item{seed}{Finite seed for deterministic SQL locus selection; default 1.}
+
+\item{panel}{Optional precomputed panel returned internally by the QC wrapper.
+A supplied panel must match input_table and value.}
+
+\item{plot}{Whether to draw the PCA plot; default TRUE.}
+
+\item{missing}{Missing-value policy: mean imputation (default) or complete loci.}
+
+\item{components}{Maximum principal component scores to retain; default 10.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object with \code{last_result} set to a named
   list with elements \code{pca} (the \code{prcomp} object) and \code{scores} (a data frame of
   PC coordinates per sample). Retrieve with \code{get_mod_result(mod_db)}. Also prints the PCA
-  summary, scores table, and a PC1 vs PC2 plot.
+  panel size and imputation count. The result also records panel provenance and
+  missing-value policy; the plot is optional.
 }
 \description{
 This function performs Principal Component Analysis (PCA) on methylation (or other) data
@@ -41,18 +65,21 @@ retrieved from a DuckDB database. It aggregates the chosen value column based on
 specified input table and prepares it for PCA analysis.
 }
 \details{
-The function connects to the specified DuckDB database, retrieves data from \code{input_table}, reshapes
-to a features x samples matrix (features are regions/windows/positions; columns are samples), scales
-features, then runs PCA on samples (transpose before `prcomp`).
+A persistent deterministic panel selects whole loci across samples before values
+enter R. Duplicate cells are averaged in SQL. Mean imputation retains loci
+observed in at least two samples and fills missing cells with the locus mean;
+complete-case mode retains only loci observed in every sample. Sample-wise
+standardization across loci preserves the previous implementation, followed by
+PCA on the transposed matrix. Only the requested leading scores are retained.
 }
 \examples{
 \dontrun{
 # Default (mh_frac)
- plot_mod_pca(mod_db)
- # Use m_frac instead
- plot_mod_pca(mod_db, input_table = "regions", value = m_frac)
- # Or as a string
- plot_mod_pca(mod_db, input_table = "windows", value = "m_frac")
+plot_mod_pca(mod_db)
+# Use m_frac instead
+plot_mod_pca(mod_db, input_table = "regions", value = m_frac)
+# Or as a string
+plot_mod_pca(mod_db, input_table = "windows", value = "m_frac")
 }
 
 }

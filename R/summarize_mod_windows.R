@@ -25,6 +25,9 @@
 #' @param progress Display progress; interactive sessions show a progress bar,
 #'   non-interactive sessions report partitions and periodic batch progress.
 #'
+#' @param reuse Reuse a matching completed window summary after validating input
+#'   and output contents. Default TRUE; reuse=FALSE forces recomputation.
+#' @param use_cache Reuse a validated position-count cache for raw input, default TRUE.
 #' @details
 #' Windows use a zero-origin grid and 0-based half-open coordinates:
 #' [k * step_size, k * step_size + window_size). Only windows containing calls
@@ -52,7 +55,7 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
                                   samples = NULL, mod_code = c("m", "h", "m + h"),
                                   unmod_code = "-", unmod_label = "c", min_num_calls = 1,
                                   batch_size = NULL, overwrite = TRUE, resume = TRUE,
-                                  progress = TRUE) {
+                                  progress = TRUE, use_cache = TRUE, reuse = TRUE) {
   mod_db <- .modhelper_connectDB(mod_db)
   con <- .get_con(mod_db)
   qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
@@ -63,7 +66,7 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
         startsWith(x, "_modseqr_")) stop(nm, " must be a non-reserved table name.")
   }
   if (input_table == output_table) stop("input_table and output_table must differ.")
-  for (nm in c("overwrite", "resume", "progress")) {
+  for (nm in c("overwrite", "resume", "progress", "use_cache", "reuse")) {
     x <- get(nm)
     if (!is.logical(x) || length(x) != 1L || is.na(x)) stop(nm, " must be TRUE or FALSE.")
   }
@@ -82,7 +85,13 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
   labels <- cnt$labels_all
   if (anyDuplicated(labels) || any(!grepl("^[A-Za-z][A-Za-z0-9_]*$", labels)))
     stop("Modification labels must be unique SQL-safe names beginning with a letter.")
+  if (identical(input_table,"calls")) .mod_assert_sources(con)
   fields <- DBI::dbListFields(con, input_table)
+  if (use_cache && "call_code" %in% fields) {
+    cached <- .mod_cached_positions(mod_db,input_table,mod_code,unmod_code,unmod_label,chrs,samples)
+    input_table <- cached$current_table
+    fields <- DBI::dbListFields(con,input_table)
+  }
   raw <- "call_code" %in% fields
   count_cols <- paste0(labels, "_counts")
   if (!raw) {
@@ -90,8 +99,6 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
     if (any(c("num_sites", "region_name") %in% fields))
       stop("Expected raw calls or position counts, not windows or regions.")
   }
-  if (DBI::dbExistsTable(con, output_table) && !overwrite)
-    stop("Output table exists. Choose another name or set overwrite = TRUE.")
   where <- "start >= 0 AND sample_name IS NOT NULL AND chrom IS NOT NULL"
   if (!is.null(chrs)) where <- paste(where, "AND chrom IN (", paste(qs(chrs), collapse = ","), ")")
   if (!is.null(samples)) where <- paste(where, "AND sample_name IN (", paste(qs(samples), collapse = ","), ")")
@@ -113,6 +120,19 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
   .window_init_catalog(con)
   pending <- DBI::dbGetQuery(con, paste0("SELECT * FROM _modseqr_window_runs WHERE output_table = ",
     qs(output_table), " AND status IN ('running', 'failed') ORDER BY created_at DESC LIMIT 1"))
+  complete <- DBI::dbGetQuery(con,paste0("SELECT * FROM _modseqr_window_runs WHERE output_table=",
+    qs(output_table)," AND status='complete' ORDER BY created_at DESC LIMIT 1"))
+  if (reuse && !(resume && nrow(pending)) && nrow(complete) &&
+      complete$parameters==signature && complete$fingerprint==fingerprint &&
+      !is.na(complete$result_signature) && DBI::dbExistsTable(con,output_table) &&
+      complete$result_signature==.mod_input_signature(con,output_table)) {
+    if (progress) message("Reusing windows: ",output_table)
+    mod_db$current_table <- output_table
+    mod_db$last_result <- DBI::dbGetQuery(con,sprintf("SELECT sample_name,COUNT(*) n FROM %s GROUP BY sample_name ORDER BY sample_name",qi(output_table)))
+    return(invisible(mod_db))
+  }
+  if (DBI::dbExistsTable(con,output_table) && !overwrite)
+    stop("Output table exists. Choose another name or set overwrite = TRUE.")
   if (resume && nrow(pending)) {
     if (pending$parameters != signature || pending$fingerprint != fingerprint)
       stop("Cannot resume: window parameters or input contents changed. Use a new output name or resume = FALSE.")
@@ -184,16 +204,21 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
       })
       DBI::dbExecute(con, "CHECKPOINT")
     }
+    result_signature <- .mod_input_signature(con,run$result_table)
     DBI::dbWithTransaction(con, {
       if (DBI::dbExistsTable(con, output_table)) {
+        .mod_stale_descendants(con,output_table)
         backup <- paste0("_modseqr_previous_", run$run_id)
         DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", qi(output_table), qi(backup)))
         DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status = 'superseded', result_table = ", qs(backup),
-          " WHERE result_table = ", qs(output_table), " AND status = 'complete'"))
+          " WHERE result_table = ", qs(output_table), " AND status IN ('complete','stale')"))
+        if (DBI::dbExistsTable(con,"_modseqr_runs"))
+          DBI::dbExecute(con,paste0("UPDATE _modseqr_runs SET status='superseded',result_table=",qs(backup),
+            " WHERE output_table=",qs(output_table)," AND status IN ('complete','stale')"))
         DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET previous_table = ", qs(backup), " WHERE run_id = ", rid))
       }
       DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", qi(run$result_table), qi(output_table)))
-      DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status = 'complete', result_table = ", qs(output_table), " WHERE run_id = ", rid))
+      DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status = 'complete', result_table = ", qs(output_table), ",result_signature=",qs(result_signature)," WHERE run_id = ", rid))
       DBI::dbExecute(con, paste("DROP SCHEMA", stage, "CASCADE"))
     })
     success <- TRUE
