@@ -1,6 +1,3 @@
-.modhelper_cleanup <- function(mod_db)
-{
-  .modhelper_purgeTables(.get_con(mod_db))
-  DBI::dbExecute(.get_con(mod_db), "VACUUM;")
-  invisible(mod_db)
-}
+# Each operation owns its staging cleanup. Never delete user tables based on
+# a name prefix, and do not treat VACUUM as a process-memory release operation.
+.modhelper_cleanup <- function(mod_db) invisible(mod_db)

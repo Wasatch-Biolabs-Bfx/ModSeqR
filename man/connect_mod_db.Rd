@@ -12,14 +12,14 @@ connect_mod_db(db_path, memory_limit = NULL, temp_dir = NULL, threads = NULL)
 
 \item{memory_limit}{Character or \code{NULL}. DuckDB memory cap
 (e.g. \code{"16GB"}, \code{"32768MB"}). When \code{NULL}, an internal
-heuristic (~75\% of detected RAM) is used.}
+heuristic (~50\% of detected RAM) is used.}
 
 \item{temp_dir}{Character or \code{NULL}. Directory DuckDB uses for
-spill-to-disk scratch files. When \code{NULL}, a subdirectory of
-\code{tempdir()} is used.}
+spill-to-disk scratch files. When \code{NULL}, the database path
+with a .scratch suffix is used. Choose a disk-backed volume.}
 
 \item{threads}{Integer or \code{NULL}. DuckDB thread count. When
-\code{NULL}, all-but-one logical core is used.}
+\code{NULL}, up to four logical cores are used.}
 }
 \value{
 A \code{mod_db} object with an open persistent DuckDB connection.

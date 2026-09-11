@@ -29,12 +29,15 @@
 #' The function connects to the provided DuckDB database, optionally filters reads based on the key table, and then summarizes the read data. It creates a temporary table for the filtered reads (if a key table is provided) and creates a summary table called `reads` with information on the total number of calls, the positions of the first and last CG sites, and counts for different types of calls (`m`, `h`, and `-`).
 #'
 #' @examples
-#' #Specify the path to the database
-#'  mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
-#'  region_bed = system.file("Islands_hg38_test.csv", package = "ModSeqR")
+#' \dontrun{
+#'  # Requires an existing database and annotation file.
+#'  mod_db <- connect_mod_db("my_data.mod.db")
+#'  region_bed <- "islands_hg38.bed"
 #'
 #'  # Summarize Reads
 #'  summarize_mod_reads(mod_db, region_bed)
+#'  disconnect_mod_db(mod_db)
+#' }
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbExecute dbExistsTable dbRemoveTable dbWriteTable
 #' @importFrom duckdb duckdb
@@ -90,6 +93,7 @@ summarize_mod_reads <- function(mod_db,
     dbExecute(.get_con(mod_db), "DROP TABLE IF EXISTS temp_regions_table;")
     annotation <- annotation |> dplyr::mutate(bucket = floor(start / 10000))
     DBI::dbWriteTable(.get_con(mod_db), "temp_regions_table", annotation, temporary = TRUE)
+    on.exit(try(DBI::dbExecute(.get_con(mod_db), "DROP TABLE IF EXISTS temp_regions_table"), silent = TRUE), add = TRUE)
   }
 
   cat("Summarizing Reads...\n")
@@ -100,7 +104,7 @@ summarize_mod_reads <- function(mod_db,
   query <- glue::glue("
     CREATE TABLE {output_table} AS
     SELECT
-        ANY_VALUE(c.sample_name) AS sample_name,
+        c.sample_name,
         c.read_id,
         ANY_VALUE(c.chrom) AS chrom,
         COUNT(*) AS total_calls,
@@ -121,7 +125,7 @@ summarize_mod_reads <- function(mod_db,
         AND k.bucket = FLOOR(c.start / 10000)
         AND c.start >= k.start
         AND c.start <= k.end\" else \"\"}
-    GROUP BY c.read_id
+    GROUP BY c.sample_name, c.read_id
     HAVING total_calls >= {min_CGs}
        AND read_length >= {min_length}")
 

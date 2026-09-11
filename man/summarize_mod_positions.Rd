@@ -94,6 +94,13 @@ The unmodified class is controlled by \code{unmod_code} (e.g., \code{"-"}), with
 name prefix set by \code{unmod_label} (default \code{"c"} for \code{c_counts}, \code{c_frac}).
 }
 
+\section{Coordinates}{
+
+Positions are anchored bases with 0-based half-open intervals [start, start+1).
+Position zero is included. Rebuild legacy position tables from calls to recover
+previously omitted observations.
+}
+
 \examples{
 \dontrun{
 # From a calls table, build per-position summaries for default m/h classes:

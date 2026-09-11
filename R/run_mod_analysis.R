@@ -29,8 +29,9 @@
 #'   Other options are `"c"` for unmodified cytosine, `"m"` for methylation, and `"h"` for hydroxymethylation.
 #' @param calc_type A character string specifying the type of statistical test to use for the differential analysis.
 #'   The default is `"fast_fisher"`, but other calculation methods can be implemented.
-#' @param p_val_max The p value threshold in which significant differentially modified positions/regions/windows
-#' will be written out in the final directory.
+#' @param p_val_max Adjusted p-value (FDR) cutoff for significant exports.
+#' @param output_table Optional differential result name.
+#' @param export_all Export all per-sample observations to CSV, default FALSE.
 #' @param call_type Deprecated. Use \code{input_table} instead.
 #'
 #' @details
@@ -54,7 +55,7 @@
 #' @export
 
 run_mod_analysis <- function(mod_db,
-                         out_path,
+                         out_path = NULL,
                          input_table,
                          region_file = NULL,
                          window_size = 1000,
@@ -64,7 +65,9 @@ run_mod_analysis <- function(mod_db,
                          mod_type = "mh",
                          calc_type = "fast_fisher",
                          p_val_max = 0.05,
-                         call_type = NULL) {
+                         call_type = NULL,
+                         output_table = NULL,
+                         export_all = FALSE) {
 
   if (!is.null(call_type)) {
     warning("'call_type' is deprecated; use 'input_table' instead.", call. = FALSE)
@@ -88,27 +91,30 @@ run_mod_analysis <- function(mod_db,
   start_time <- Sys.time()
 
   # Check whether the table already exists in the database
-  tmp_db <- .modhelper_connectDB(mod_db)
-  table_exists <- DBI::dbExistsTable(tmp_db$con, input_table)
+  mod_db <- .modhelper_connectDB(mod_db)
+  con <- .get_con(mod_db)
+  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  qs <- function(x) as.character(DBI::dbQuoteString(con, x))
+  table_exists <- DBI::dbExistsTable(con, input_table)
 
   if (table_exists) {
     # Table already exists — skip summarization, detect type
-    table_type <- .modhelper_detect_table_type(tmp_db$con, input_table)
+    table_type <- .modhelper_detect_table_type(con, input_table)
     cat(paste0("Table '", input_table, "' found in database (type: ", table_type, "). Skipping summarization.\n"))
   } else {
     # Table does not exist — run appropriate summarization
     if (input_table == "positions") {
-      summarize_mod_positions(mod_db)
+      mod_db <- summarize_mod_positions(mod_db)
       table_type <- "positions"
     } else if (input_table == "regions") {
       if (is.null(region_file)) {
         stop(paste("Error: region annotation file missing.\n
                  Please include path to annotation file in the region_file argument of this function.\n"))
       }
-      summarize_mod_regions(mod_db, region_file = region_file)
+      mod_db <- summarize_mod_regions(mod_db, region_file = region_file)
       table_type <- "regions"
     } else if (input_table == "windows") {
-      summarize_mod_windows(mod_db, window_size = window_size, step_size = step_size)
+      mod_db <- summarize_mod_windows(mod_db, window_size = window_size, step_size = step_size)
       table_type <- "windows"
     } else {
       stop(paste0("Error: Table '", input_table, "' does not exist in the database and is not a known default type.\n",
@@ -116,16 +122,13 @@ run_mod_analysis <- function(mod_db,
     }
   }
 
-  diff_table_name <- paste0("mod_diff_", input_table)
+  diff_table_name <- output_table %||% paste0("mod_diff_", input_table)
 
   # Second, run differential modification analysis...
   cat("\nBeginning Differential Analysis...\n")
-  calc_mod_diff(mod_db,
-                input_table,
-                cases,
-                controls,
-                mod_type,
-                calc_type)
+  mod_db <- calc_mod_diff(mod_db, input_table = input_table, output_table = diff_table_name,
+                          cases = cases, controls = controls,
+                          mod_type = mod_type, calc_type = calc_type)
 
   # Third, create directory for user with meth_diff table, all methylation data, and the significant regions/windows/positions meth data...
   if (is.null(out_path)) {
@@ -146,49 +149,24 @@ run_mod_analysis <- function(mod_db,
   # Connect to the database
   mod_db <- .modhelper_connectDB(mod_db)
 
-  dbExecute(
-    .get_con(mod_db),
-    glue("COPY {diff_table_name} TO '{mod_diff_path}' (HEADER, DELIMITER ',')")
-  )
-
-  # Write out all methylation data from all samples
-  cat("\nWriting out all CpG data...\n")
-
-  all_CGs_path <- file.path(new_dir, "All_CpGs.csv")
-
-  dbExecute(
-    .get_con(mod_db),
-    glue("COPY {input_table} TO '{all_CGs_path}' (HEADER, DELIMITER ',')")
-  )
-
-  # Write out only the significant regions of interests methylation data...
-  cat("\nWriting out significant CpG data based on differential analysis...\n")
-  cat(paste0("p-value threshold: ", p_val_max, "\n"))
-
+  DBI::dbExecute(con, sprintf("COPY %s TO %s (HEADER, DELIMITER ',')", qi(diff_table_name), qs(mod_diff_path)))
+  all_CGs_path <- NULL
+  if (isTRUE(export_all)) {
+    all_CGs_path <- file.path(new_dir, "All_CpGs.csv")
+    DBI::dbExecute(con, sprintf("COPY %s TO %s (HEADER, DELIMITER ',')", qi(input_table), qs(all_CGs_path)))
+  }
   Sig_CGs_path <- file.path(new_dir, "Sig_CpGs.csv")
-
-  # automatically collapse if windows is selected
   if (table_type == "windows") {
-    collapse_mod_windows(mod_db)
-
-    dbExecute(
-      .get_con(mod_db),
-      glue("COPY collapsed_windows TO '{Sig_CGs_path}' (HEADER, DELIMITER ',')")
-    )
-  } else{
-    sql <- glue("
-    COPY (
-      SELECT call.*
-      FROM {`input_table`} AS call
-      JOIN {`diff_table_name`} AS diff
-      ON call.chrom = diff.chrom
-         AND call.start = diff.start
-         AND call.\"end\" = diff.\"end\"
-      WHERE diff.p_val <= {p_val_max}
-    ) TO '{Sig_CGs_path}' (HEADER, DELIMITER ',')
-  ")
-
-    dbExecute(.get_con(mod_db), sql)
+    collapsed_table <- paste0("collapsed_", diff_table_name)
+    mod_db <- collapse_mod_windows(mod_db, input_table = diff_table_name,
+      output_table = collapsed_table, sig_cutoff = p_val_max)
+    DBI::dbExecute(con, sprintf("COPY %s TO %s (HEADER, DELIMITER ',')", qi(collapsed_table), qs(Sig_CGs_path)))
+  } else {
+    keys <- intersect(c("chrom", "start", "end", "region_name"), DBI::dbListFields(con, input_table))
+    key_sql <- paste(paste0("c.", qi(keys), " = d.", qi(keys)), collapse = " AND ")
+    DBI::dbExecute(con, sprintf("COPY (SELECT c.* FROM %s c WHERE EXISTS
+      (SELECT 1 FROM %s d WHERE %s AND d.p_adjust <= %s)) TO %s (HEADER, DELIMITER ',')",
+      qi(input_table), qi(diff_table_name), key_sql, as.numeric(p_val_max), qs(Sig_CGs_path)))
   }
 
   cat("\nRun Analysis Complete!\n")

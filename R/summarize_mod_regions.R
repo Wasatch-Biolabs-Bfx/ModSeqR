@@ -92,6 +92,11 @@
 #' @importFrom glue glue
 #' @importFrom readr read_csv read_tsv
 #' @importFrom tools file_ext
+#' @section Coordinates:
+#' An anchored position contributes when annotation start <= position start
+#' and position start < annotation end (0-based half-open intervals).
+#' Position zero is included.
+#'
 #' @export
 
 summarize_mod_regions <- function(mod_db,
@@ -185,6 +190,7 @@ summarize_mod_regions <- function(mod_db,
   # ---- Upload annotation to temp table -----------------------------------------
   DBI::dbExecute(.get_con(mod_db), "DROP TABLE IF EXISTS temp_annotation;")
   DBI::dbWriteTable(.get_con(mod_db), "temp_annotation", annotation, temporary = TRUE)
+  on.exit(try(DBI::dbExecute(.get_con(mod_db), "DROP TABLE IF EXISTS temp_annotation"), silent = TRUE), add = TRUE)
   
   # If no chromosomes specified, use all unique chroms in the data
   if (is.null(chrs)) {
@@ -241,7 +247,7 @@ summarize_mod_regions <- function(mod_db,
     chrom_q <- glue::glue("\
       SELECT DISTINCT chrom
       FROM {in_id}
-      WHERE sample_name = '{samp_esc}' AND start > 0{chr_clause}
+      WHERE sample_name = '{samp_esc}' AND start >= 0{chr_clause}
       ORDER BY chrom
     ")
     sample_chroms <- DBI::dbGetQuery(.get_con(mod_db), chrom_q)[, 1]
@@ -258,7 +264,7 @@ summarize_mod_regions <- function(mod_db,
            COUNT(*) AS num_calls,
            %s
          FROM %s
-         WHERE sample_name = '%s' AND chrom = '%s' AND start > 0
+         WHERE sample_name = '%s' AND chrom = '%s' AND start >= 0
          GROUP BY sample_name, chrom, start, \"end\"",
         countsS, in_id, samp_esc, chr_esc
       ))
@@ -279,7 +285,7 @@ summarize_mod_regions <- function(mod_db,
          FROM _staging_pos p
          %s temp_annotation a
            ON p.chrom = a.chrom
-          AND CAST(p.start AS DOUBLE) BETWEEN CAST(a.start AS DOUBLE) AND CAST(a.\"end\" AS DOUBLE)
+          AND p.start >= a.start AND p.start < a.\"end\"
          WHERE a.chrom = '%s'
          GROUP BY p.sample_name, a.region_name, a.chrom, a.start, a.\"end\"
          HAVING COALESCE(SUM(p.num_calls), 0) >= %d",

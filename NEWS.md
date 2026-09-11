@@ -1,3 +1,19 @@
+# ModSeqR 2.0.0.9000 — scalability foundation (development)
+
+- Replace offset expansion with cumulative-count endpoint windows, one sample/chromosome at a time. Output batches commit with durable recovery state; interrupted runs can resume within chromosomes. Add `get_mod_window_status()`.
+- Use corrected zero-origin, 0-based half-open windows; include position zero in positional/regional summaries. Existing analyses require explicit recomputation from calls; see `review/scalability/MIGRATION.md`.
+- Accept reusable position-count input for windows. `batch_size` now bounds output windows per SQL batch. Previous window outputs are preserved when replaced.
+- Batch all differential methods by complete loci. SQL methods insert directly; R methods collect bounded inputs. Parallel workers return Parquet paths and receive explicit shares of the engine budget. Retain global BH correction and atomically publish successful comparisons.
+- Validate sample names with SQL DISTINCT, fix the logistic null design, map imported CH3 files by unique full paths, support missing read positions, and count CpG identities across chromosomes.
+- Default to approximately 50% RAM and at most four threads; put scratch beside the database, with an explicit override. Fix missing CPU-detection handling and connection finalizer ownership.
+- Preserve complete read IDs by default and group reads by sample/read identity.
+- Repair named-table propagation through `run_mod_analysis()`, make complete CSV export opt-in, and use adjusted p-values for significant exports.
+- Stop deleting arbitrary `temp*` user tables during cleanup.
+- Add regression coverage for exact counts, sparse grids, restart/rollback, input-change rejection, complete-locus batching, custom names, imports and connection lifetime.
+
+These changes do not yet implement the complete architecture, adaptive region
+refinement, region-only voting classifier, scalable QC, or new statistical designs.
+
 # ModSeqR v1.3.1 Release Notes
 
 ---

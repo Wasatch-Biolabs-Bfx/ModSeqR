@@ -6,7 +6,7 @@
 #' @param file_name Path to the input file (tab-delimited) containing methylation calls.
 #' @param sample_name Name of the sample to embed in the output archive filenames.
 #' @param out_path Output directory where the `.ch3` files will be written.
-#' @param short_ids Logical; default is `TRUE`, shortens `read_id` by trimming prefixes to reduce file size.
+#' @param short_ids Logical; default is `FALSE`, shortens `read_id` by trimming prefixes to reduce file size.
 #'
 #' @return (Invisibly) the path template to the output archive files.
 #' Also prints a message with timing information.
@@ -22,14 +22,14 @@
 #' 
 #' @examples
 #' \dontrun{
-#' make_mod_archive("calls.tsv", "sample1", "output/", short_ids = TRUE)
+#' make_mod_archive("calls.tsv", "sample1", "output/", short_ids = FALSE)
 #' }
 #'
 #' @export
 make_mod_archive <- function(file_name, 
                              sample_name,
                              out_path,
-                             short_ids = TRUE) 
+                             short_ids = FALSE)
 {
   start_time <- Sys.time()
   

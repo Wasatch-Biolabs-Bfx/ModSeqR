@@ -6,7 +6,7 @@
 \usage{
 run_mod_analysis(
   mod_db,
-  out_path,
+  out_path = NULL,
   input_table,
   region_file = NULL,
   window_size = 1000,
@@ -16,7 +16,9 @@ run_mod_analysis(
   mod_type = "mh",
   calc_type = "fast_fisher",
   p_val_max = 0.05,
-  call_type = NULL
+  call_type = NULL,
+  output_table = NULL,
+  export_all = FALSE
 )
 }
 \arguments{
@@ -54,10 +56,13 @@ Other options are `"c"` for unmodified cytosine, `"m"` for methylation, and `"h"
 \item{calc_type}{A character string specifying the type of statistical test to use for the differential analysis.
 The default is `"fast_fisher"`, but other calculation methods can be implemented.}
 
-\item{p_val_max}{The p value threshold in which significant differentially modified positions/regions/windows
-will be written out in the final directory.}
+\item{p_val_max}{Adjusted p-value (FDR) cutoff for significant exports.}
 
 \item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{output_table}{Optional differential result name.}
+
+\item{export_all}{Export all per-sample observations to CSV, default FALSE.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object (connection closed on return).

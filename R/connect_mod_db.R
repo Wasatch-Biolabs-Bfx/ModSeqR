@@ -24,12 +24,12 @@
 #'   \code{.mod.db} suffix is appended automatically if missing.
 #' @param memory_limit Character or \code{NULL}. DuckDB memory cap
 #'   (e.g. \code{"16GB"}, \code{"32768MB"}). When \code{NULL}, an internal
-#'   heuristic (~75\% of detected RAM) is used.
+#'   heuristic (~50\% of detected RAM) is used.
 #' @param temp_dir Character or \code{NULL}. Directory DuckDB uses for
-#'   spill-to-disk scratch files. When \code{NULL}, a subdirectory of
-#'   \code{tempdir()} is used.
+#'   spill-to-disk scratch files. When \code{NULL}, the database path
+#'   with a .scratch suffix is used. Choose a disk-backed volume.
 #' @param threads Integer or \code{NULL}. DuckDB thread count. When
-#'   \code{NULL}, all-but-one logical core is used.
+#'   \code{NULL}, up to four logical cores are used.
 #'
 #' @return A \code{mod_db} object with an open persistent DuckDB connection.
 #'
@@ -119,6 +119,7 @@ disconnect_mod_db <- function(mod_db)
   env$con <- NULL
   if (!is.null(env$db_key))
     suppressWarnings(rm(list = env$db_key, envir = .active_connections))
+  env$db_key <- NULL
   invisible(mod_db)
 }
 
@@ -148,12 +149,15 @@ disconnect_mod_db <- function(mod_db)
 # Open a DuckDB connection, store it in .conn_env, register the GC finalizer
 # and the duplicate-connection registry entry.
 .open_persistent_connection <- function(mod_db, db_key) {
-  cfg <- .resolve_duckdb_config(mod_db$config)
+  cfg <- .resolve_duckdb_config(mod_db$config, mod_db$db_file)
   con <- DBI::dbConnect(duckdb::duckdb(mod_db$db_file, config = cfg),
                         read_only = FALSE)
   mod_db$.conn_env$con    <- con
   mod_db$.conn_env$db_key <- db_key
-  assign(db_key, mod_db$.conn_env, envir = .active_connections)
+  # The registry must not retain the owner environment whose finalizer closes
+  # the connection. Store only the connection for duplicate detection.
+  assign(db_key, list(con = con), envir = .active_connections)
+  mod_db$.conn_env$effective_config <- cfg
   reg.finalizer(mod_db$.conn_env, .finalizer_close_connection, onexit = TRUE)
 }
 
@@ -172,17 +176,24 @@ disconnect_mod_db <- function(mod_db)
 
 
 # Merge user config with auto-detected defaults.
-.resolve_duckdb_config <- function(user_cfg) {
-  caps     <- .auto_duckdb_resource_caps(0.75)
-  tmp_path <- file.path(tempdir(), "modseqr_duckdb_tmp")
+.resolve_duckdb_config <- function(user_cfg, db_path = NULL) {
+  caps     <- .auto_duckdb_resource_caps(0.50)
+  tmp_path <- if (is.null(db_path)) file.path(tempdir(), "modseqr_duckdb_tmp") else
+    paste0(normalizePath(db_path, mustWork = FALSE), ".scratch")
   # Resolve the spill directory (a user-supplied temp_dir wins) and ensure it
   # exists, so pointing DuckDB at a roomier volume works without a manual mkdir.
   temp_directory <- user_cfg$temp_dir %||% tmp_path
   dir.create(temp_directory, recursive = TRUE, showWarnings = FALSE)
+  if (!dir.exists(temp_directory) || file.access(temp_directory, 2) != 0)
+    stop("Scratch directory is not writable: ", temp_directory)
+  threads <- user_cfg$threads %||% caps$threads
+  if (length(threads) != 1L || !is.numeric(threads) || !is.finite(threads) ||
+      threads < 1 || threads != floor(threads)) stop("threads must be a positive integer.")
   list(
     memory_limit   = user_cfg$memory_limit %||% caps$memory_limit,
     temp_directory = temp_directory,
-    threads        = as.character(user_cfg$threads %||% caps$threads)
+    threads        = as.character(threads),
+    preserve_insertion_order = "false"
   )
 }
 
@@ -192,8 +203,11 @@ disconnect_mod_db <- function(mod_db)
   tryCatch({
     if (!is.null(env$con) && DBI::dbIsValid(env$con))
       DBI::dbDisconnect(env$con, shutdown = TRUE)
-    if (!is.null(env$db_key))
-      suppressWarnings(rm(list = env$db_key, envir = .active_connections))
+    if (!is.null(env$db_key) && exists(env$db_key, .active_connections, inherits = FALSE) &&
+        identical(get(env$db_key, .active_connections)$con, env$con))
+      rm(list = env$db_key, envir = .active_connections)
+    env$con <- NULL
+    env$db_key <- NULL
   }, error = function(e) NULL)
 }
 

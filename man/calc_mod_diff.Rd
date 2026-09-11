@@ -18,7 +18,8 @@ calc_mod_diff(
   min_cov_group = NULL,
   n_cores = 1L,
   overwrite = TRUE,
-  call_type = NULL
+  call_type = NULL,
+  loci_per_batch = 1000L
 )
 }
 \arguments{
@@ -53,9 +54,9 @@ Default is \code{NULL}, in which case:
 (overdispersion-corrected proportion test that approximates \code{beta_bin}).
 \strong{R-backed} (per-locus statistics in R, processed one chromosome at a
 time and optionally parallelised with \code{n_cores}): \code{"fast_fisher"},
-\code{"r_fisher"}, \code{"log_reg"}, and \code{"beta_bin"} (exact
-beta-binomial likelihood-ratio test). Peak memory is bounded to a single
-chromosome regardless of method.}
+\code{"r_fisher"}, \code{"log_reg"}, and \code{"beta_bin"}
+(beta-binomial likelihood-ratio test). Numerical input is bounded by
+loci_per_batch and cohort size.}
 
 \item{min_sites}{Minimum number of distinct modification sites (e.g., CpGs)
 required per sample within a window. Windows where any sample has fewer
@@ -86,17 +87,19 @@ the entire window is dropped (all samples, both groups). Only applies
 when the input table contains both \code{num_calls} and \code{num_sites}
 columns. Default is \code{NULL} (no filtering).}
 
-\item{n_cores}{Number of CPU cores for the R-backed tests (\code{fast_fisher},
-\code{r_fisher}, \code{beta_bin}, \code{log_reg}). When > 1, the genome is
-split into balanced position chunks and tested in parallel via a fork-based
-worker pool (each worker opens its own read-only DuckDB connection; results
-are written by the parent). Default 1 (serial). Ignored by the in-DuckDB
-tests (\code{wilcox}, \code{welch_t}, \code{prop_z}, \code{quasi_bin}).
-Uses \code{parallel::mclapply} (no effect on Windows).}
+\item{n_cores}{Number of PSOCK workers for R-backed tests, default 1.
+Workers process separate chromosomes in bounded locus batches and return
+Parquet paths. The configured engine memory allowance is shared between
+parent and workers. Ignored by SQL methods.}
 
-\item{overwrite}{If TRUE and output_table exists, it is dropped before writing.}
+\item{overwrite}{Replace an existing output only after all tests and global
+correction succeed. FALSE rejects an existing output.}
 
-\item{call_type}{Deprecated. Use \code{input_table} instead.}
+\item{call_type}{Deprecated. Use input_table instead.}
+
+\item{loci_per_batch}{Maximum complete loci per numerical batch, default 1000.
+The effective size is also capped at approximately 250000 sample-locus rows
+for input with one row per sample/locus. One locus is never split by sample.}
 }
 \value{
 Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
@@ -109,19 +112,14 @@ This function calculates differential methylation between specified case and con
 The results are stored in a DuckDB database for further analysis.
 }
 \details{
-The function connects to the specified DuckDB database, retrieves methylation data from
-\code{input_table}, and summarizes it for cases and controls. All calc types are
-processed \strong{one chromosome at a time} (see \code{.calc_diff_stream_by_chrom}):
-each chromosome is tested and its results streamed to the output table before the next
-chromosome is read, so only one chromosome's results ever reside in R. \code{wilcox}
-computes its rank-sum inside DuckDB per chromosome and collects only the compact
-per-window result; \code{fast_fisher}, \code{r_fisher}, \code{log_reg}, and
-\code{beta_bin} compute their per-locus statistics in R. BH p-value adjustment and final
-sorting are performed entirely in DuckDB using window functions.
+Samples are validated using SQL DISTINCT. A chromosome input is staged and
+clustered once on disk before processing bounded complete-locus batches.
+SQL methods write directly to the database; R-backed methods collect only a
+batch. Chromosome staging, sorting and global BH correction may spill under
+the connection memory limit. R buffers and worker overhead are additional
+memory consumers. This method does not yet resume interrupted tests.
 
-\strong{Memory note:} per-chromosome streaming bounds peak memory to the largest
-single chromosome. \code{wilcox} remains the cheapest option since its locus-level
-ranking stays in DuckDB and only per-window summaries are collected.
+BH correction is performed globally, after the batches have been combined.
 }
 \examples{
 \dontrun{

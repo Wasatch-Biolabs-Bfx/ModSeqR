@@ -24,8 +24,8 @@
 #'     Retrieve with \code{get_mod_result(mod_db)} or \code{mod_db$last_result}.}
 #'   \item{\code{config}}{Named list of DuckDB resource settings supplied at connection
 #'     time: \code{memory_limit}, \code{temp_dir}, \code{threads}. \code{NULL} values
-#'     fall back to auto-detected defaults (~75\% of RAM, a subdirectory of
-#'     \code{tempdir()}, all-but-one logical core).}
+#'     fall back to auto-detected defaults (~50\% of RAM, a scratch directory
+#'     beside the database, up to four logical cores).}
 #'   \item{\code{.conn_env}}{Environment (reference semantics) that holds the live DBI
 #'     connection (\code{con}) and the normalised file path (\code{db_key}) used by the
 #'     duplicate-connection registry. Do not access this slot directly — use
@@ -107,7 +107,7 @@
 
 .onAttach <- function(lib, pkg)
 {
-  pv <- packageVersion(pkg)
+  pv <- utils::packageVersion(pkg)
   msg1 <- 
     glue::glue("========================================",  
                "    ╔╦╗╔═╗╔╦╗╔═╗╔═╗╔═╗ ╦═╗                ",
@@ -116,7 +116,7 @@
                "========================================",
                .sep = "\n")
   
-  msg2 <- paste("ModSeqR v", packageVersion(pkg))
+  msg2 <- paste("ModSeqR v", utils::packageVersion(pkg))
   
   if (interactive()) {
     packageStartupMessage(msg1)

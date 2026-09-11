@@ -34,11 +34,11 @@
 #' @param min_base_qual Minimum base quality to keep (default \code{10}).
 #' @param flag Optional numeric flag value to require; if \code{NULL}, no flag filter.
 #' @param threads Integer DuckDB thread count. If \code{NULL}, an internal heuristic
-#'   (all-but-one core) is used.
+#'   (up to four cores) is used.
 #' @param memory_limit DuckDB memory limit string (e.g. \code{"16384MB"}).
-#'   If \code{NULL}, an internal heuristic (~75\% of detected RAM) is used.
+#'   If \code{NULL}, an internal heuristic (~50\% of detected RAM) is used.
 #' @param temp_dir Directory DuckDB uses for spill-to-disk scratch files.
-#'   If \code{NULL}, a subdirectory of \code{tempdir()} is used.
+#'   If \code{NULL}, a directory beside the database is used.
 #' @param batch_size Optional integer number of \code{.ch3} files to process per batch.
 #'   If \code{NULL}, all files are processed in one batch.
 #'
@@ -193,7 +193,8 @@ make_mod_db <- function(ch3_files,
   df_files$sample_name[need_name] <- vapply(
     df_files$file[need_name], derive_sample_from_path, character(1)
   )
-  df_files$base <- basename(df_files$file)
+  if (anyDuplicated(df_files$file))
+    stop("Each CH3 file must appear exactly once; duplicate source paths were supplied.")
 
   # --- DB setup -------------------------------------------------------------------
   if (!grepl("\\.mod\\.db$", db_name)) db_name <- paste0(db_name, ".mod.db")
@@ -206,7 +207,7 @@ make_mod_db <- function(ch3_files,
   # Open a private build connection with resource limits configured at engine level.
   cfg <- .resolve_duckdb_config(list(memory_limit = memory_limit,
                                      temp_dir     = temp_dir,
-                                     threads      = threads))
+                                     threads      = threads), db_name)
   con <- DBI::dbConnect(duckdb::duckdb(db_name, config = cfg), read_only = FALSE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
 
@@ -246,7 +247,7 @@ make_mod_db <- function(ch3_files,
   )
 
   union_has_read_position <- "read_position" %in% names(schema_all)
-  all_have_read_position  <- TRUE
+  all_have_read_position  <- union_has_read_position
   if (union_has_read_position) {
     all_have_read_position <- all(vapply(df_files$file, function(fp) {
       one_sql <- sprintf(
@@ -263,8 +264,8 @@ make_mod_db <- function(ch3_files,
     c(
       "read_id",
       "chrom",
-      "CAST(start AS INTEGER) AS start",
-      "CAST(\"end\" AS INTEGER) AS \"end\"",
+      "CAST(start AS BIGINT) AS start",
+      "CAST(\"end\" AS BIGINT) AS \"end\"",
       if (has_read_position) "read_position" else NULL,
       "query_kmer",
       "call_code",
@@ -291,7 +292,6 @@ make_mod_db <- function(ch3_files,
       FROM src s
       LEFT JOIN file_map m
         ON m.file = s.filename
-        OR m.base = REGEXP_REPLACE(s.filename, '^.*[/\\\\\\\\]', '')
     )
     SELECT *
     FROM tagged
@@ -317,7 +317,6 @@ make_mod_db <- function(ch3_files,
         FROM src s
         LEFT JOIN file_map m
           ON m.file = s.filename
-          OR m.base = REGEXP_REPLACE(s.filename, '^.*[/\\\\]', '')
       )
       SELECT *
       FROM tagged

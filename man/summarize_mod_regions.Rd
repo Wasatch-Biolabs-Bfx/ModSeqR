@@ -101,6 +101,13 @@ unmodified class is defined by \code{unmod_code} (default \code{"-"}), named
 using \code{unmod_label} (default \code{"c"} → \code{c_counts}, \code{c_frac}).
 }
 
+\section{Coordinates}{
+
+An anchored position contributes when annotation start <= position start
+and position start < annotation end (0-based half-open intervals).
+Position zero is included.
+}
+
 \examples{
 \dontrun{
 # Default m/h summary by regions

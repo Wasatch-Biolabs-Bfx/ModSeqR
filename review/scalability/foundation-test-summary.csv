@@ -1,0 +1,48 @@
+"file","test","nb","failed","skipped","error","passed"
+"test-calc_mod_diff_v13.R","in-DB welch_t / prop_z / quasi_bin produce valid p-values and columns",12,0,FALSE,FALSE,12
+"test-calc_mod_diff_v13.R","quasi_bin reports overdispersion >= 1",2,0,FALSE,FALSE,2
+"test-calc_mod_diff_v13.R","prop_z matches R chisq.test on pooled counts",1,0,FALSE,FALSE,1
+"test-calc_mod_diff_v13.R","parallel path == serial for beta_bin and fast_fisher",1,0,TRUE,FALSE,0
+"test-calc_mod_diff.R","calc_mod_diff fast_fisher produces correct table structure and directions",9,0,FALSE,FALSE,9
+"test-calc_mod_diff.R","calc_mod_diff r_fisher p-value ranks agree with fast_fisher",1,0,FALSE,FALSE,1
+"test-calc_mod_diff.R","calc_mod_diff wilcox runs fully in SQL and produces correct output",4,0,FALSE,FALSE,4
+"test-calc_mod_diff.R","wilcox SQL p-values match R normal approximation (exact=FALSE, correct=TRUE)",2,0,FALSE,FALSE,2
+"test-calc_mod_diff.R","calc_mod_diff beta_bin produces valid p-values and correct directions",3,0,FALSE,FALSE,3
+"test-calc_mod_diff.R","beta_bin (single slice) prunes unneeded columns and returns one row per locus",3,0,FALSE,FALSE,3
+"test-calc_mod_diff.R","fast_fisher streams per chromosome and matches a direct Fisher computation",3,0,FALSE,FALSE,3
+"test-calc_mod_diff.R","calc_mod_diff log_reg produces valid output",4,0,FALSE,FALSE,4
+"test-calc_mod_diff.R","calc_mod_diff renames mod_ columns to the requested mod_type prefix",2,0,FALSE,FALSE,2
+"test-calc_mod_diff.R","calc_mod_diff errors clearly for missing table or unknown sample names",3,0,FALSE,FALSE,3
+"test-calc_mod_diff.R","BH adjustment handles all-equal p-values without error",2,0,FALSE,FALSE,2
+"test-collapse_mod_windows.R","collapse_mod_windows merges adjacent significant windows",5,0,FALSE,FALSE,5
+"test-collapse_mod_windows.R","collapse_mod_windows separates windows of opposite meth_diff direction",1,0,FALSE,FALSE,1
+"test-collapse_mod_windows.R","collapse_mod_windows respects min_diff filter",2,0,FALSE,FALSE,2
+"test-collapse_mod_windows.R","collapse_mod_windows errors when input table is missing",1,0,FALSE,FALSE,1
+"test-collapse_mod_windows.R","collapse_mod_windows sets current_table and last_result",2,0,FALSE,FALSE,2
+"test-connect_mod_db.R","connect_mod_db() returns a mod_db with an open connection",4,0,FALSE,FALSE,4
+"test-connect_mod_db.R","connect_mod_db() appends .mod.db when suffix is missing",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R","connect_mod_db() errors when the file does not exist",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R","connect_mod_db() errors on duplicate live connection",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R","connect_mod_db() succeeds after disconnect_mod_db()",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R","disconnect_mod_db() closes the connection and clears the registry",3,0,FALSE,FALSE,3
+"test-connect_mod_db.R","disconnect_mod_db() is a no-op on an already-closed connection",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R",".modhelper_connectDB() opens lazily on a disconnected skeleton",2,0,FALSE,FALSE,2
+"test-connect_mod_db.R",".modhelper_connectDB() reuses an existing live connection",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R",".modhelper_connectDB() errors when given a bare string",1,0,FALSE,FALSE,1
+"test-connect_mod_db.R","make_mod_db() returns a disconnected mod_db with correct slots",6,0,FALSE,FALSE,6
+"test-connect_mod_db.R","a 3-step pipe opens exactly one connection (registry stays size 1)",1,0,FALSE,FALSE,1
+"test-filter_mod_table.R","filter_mod_table keeps only rows matching the filter expression",2,0,FALSE,FALSE,2
+"test-filter_mod_table.R","filter_mod_table can overwrite the input table in-place",2,0,FALSE,FALSE,2
+"test-filter_mod_table.R","filter_mod_table errors when output_table is missing",1,0,FALSE,FALSE,1
+"test-filter_mod_table.R","filter_mod_table sets last_result to row counts per sample when sample_name present",4,0,FALSE,FALSE,4
+"test-scalability-foundation.R","window counts match half-open references for arbitrary grids and batches",15,0,FALSE,FALSE,15
+"test-scalability-foundation.R","window restart survives reconnect, keeps previous output and skips completed batches",8,0,FALSE,FALSE,8
+"test-scalability-foundation.R","an interrupted batch rolls back its data and input changes prevent resume",3,0,FALSE,FALSE,3
+"test-scalability-foundation.R","sparse gaps are skipped and position-count input agrees with raw calls",3,0,FALSE,FALSE,3
+"test-scalability-foundation.R","statistical batches retain complete loci and SQL tests do not collect results",17,0,FALSE,FALSE,17
+"test-scalability-foundation.R","logistic LRT agrees with R on valid replicated observations",1,0,FALSE,FALSE,1
+"test-scalability-foundation.R","connection registry permits GC and old finalizers cannot remove a new owner",3,0,FALSE,FALSE,3
+"test-scalability-foundation.R","resource parsing and absent CPU information have safe defaults",4,0,FALSE,FALSE,4
+"test-scalability-foundation.R","CH3 import maps full paths once and supports files without read positions",5,0,FALSE,FALSE,5
+"test-scalability-foundation.R","analysis wrapper honors custom input/output names without mandatory full export",3,0,FALSE,FALSE,3
+"test-scalability-foundation.R","a failed differential replacement preserves prior output and custom temp names",4,0,FALSE,FALSE,4

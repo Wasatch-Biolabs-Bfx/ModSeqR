@@ -100,6 +100,11 @@
 #' @importFrom DBI dbExecute dbExistsTable dbGetQuery dbQuoteIdentifier dbRemoveTable
 #' @importFrom glue glue
 #'
+#' @section Coordinates:
+#' Positions are anchored bases with 0-based half-open intervals [start, start+1).
+#' Position zero is included. Rebuild legacy position tables from calls to recover
+#' previously omitted observations.
+#'
 #' @export
 
 summarize_mod_positions <- function(mod_db,
@@ -178,7 +183,7 @@ summarize_mod_positions <- function(mod_db,
     chrom_q <- glue::glue("\
       SELECT DISTINCT chrom
       FROM {in_id}
-      WHERE sample_name = '{samp_esc}' AND start > 0{chr_clause}
+      WHERE sample_name = '{samp_esc}' AND start >= 0{chr_clause}
       ORDER BY chrom
     ")
     sample_chroms <- DBI::dbGetQuery(.get_con(mod_db), chrom_q)[, 1]
@@ -193,11 +198,11 @@ summarize_mod_positions <- function(mod_db,
              COUNT(*) AS num_calls,
              %s
            FROM %s
-           WHERE sample_name = '%s' AND chrom = '%s' AND start > 0
+           WHERE sample_name = '%s' AND chrom = '%s' AND start >= 0
            GROUP BY sample_name, chrom, start
            HAVING COUNT(*) >= %d
          )
-         SELECT sample_name, chrom, start, start AS \"end\", num_calls,
+         SELECT sample_name, chrom, start, start + 1 AS \"end\", num_calls,
            %s,
            %s
          FROM agg",

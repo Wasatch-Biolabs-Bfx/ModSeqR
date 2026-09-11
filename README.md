@@ -2,8 +2,12 @@
 
 # ModSeqR
 
-## Version 1.3.1
-**(Updated June 16th 2026)**
+## Development version 2.0.0.9000
+
+This branch contains the scalability foundation: restartable SQL windows,
+bounded statistical batches, and corrected 0-based half-open summary coordinates.
+Read the [migration notes](review/scalability/MIGRATION.md) before reusing an
+existing analysis. Whole-genome cohort capacity qualification is still pending.
 
 **Publication:** If you use ModSeqR in your research, please cite our paper in *BMC Genomics*:  
 [ModSeqR: An R package for managing direct whole methylome sequencing data](https://link.springer.com/article/10.1186/s12864-026-12655-5)
@@ -87,7 +91,7 @@ After a database is created, a user can summarize their data by position (`summa
 ### Differential Methylation
 A differential methylation analysis can be conducted on positional, regional, or window data using `calc_mod_diff()`. The function automatically selects an appropriate statistical test based on your sample sizes — Wilcoxon rank-sum for 5+ replicates per group, or Fisher's exact test otherwise — or you can set `calc_type` manually. Available options are `"wilcox"`, `"fast_fisher"`, `"r_fisher"`, `"log_reg"`, and `"beta_bin"`. Use `mod_type` to specify which modification to test (e.g., `"mh"` for 5mC/5hmC, `"a"` for m6A), and `min_sites` to filter out windows with poor modification call coverage. After calculating methylation differences between windows, use `collapse_mod_windows()` to collapse significant windows in a methylation dataset. This merges contiguous regions that meet the specified criteria.
 
-**Memory note:** All methods except `"beta_bin"` run entirely inside DuckDB — no locus-level data enters R memory regardless of dataset size. `"beta_bin"` collects data into R one chromosome at a time; on memory-constrained hardware with large datasets, prefer `"fast_fisher"` or `"wilcox"` instead. The beta-binomial test also fits a model at every individual locus, which can be significantly slower than other methods.
+**Memory note:** SQL tests write directly to DuckDB; R-backed tests use complete-locus batches controlled by `loci_per_batch`. Parallel workers return file paths and share the engine allowance. Database staging and global correction can spill; R allocations still require memory headroom. See the [migration notes](review/scalability/MIGRATION.md).
 
 ### Get Database Stats
 If you would like to see key stats on your database at any time, including what unique sample names are in the data for a differential analysis, call `get_mod_dbinfo()`. 

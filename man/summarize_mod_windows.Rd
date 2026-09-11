@@ -2,7 +2,7 @@
 % Please edit documentation in R/summarize_mod_windows.R
 \name{summarize_mod_windows}
 \alias{summarize_mod_windows}
-\title{Summarize methylation in sliding windows}
+\title{Summarize modification calls in bounded, restartable windows}
 \usage{
 summarize_mod_windows(
   mod_db,
@@ -17,115 +17,72 @@ summarize_mod_windows(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  resume = TRUE,
+  progress = TRUE
 )
 }
 \arguments{
-\item{mod_db}{Path to a \code{.mod.db} DuckDB file or a \code{"mod_db"} object.
-A connection is opened via internal helpers and closed/cleaned on return.}
+\item{mod_db}{A mod_db object from make_mod_db() or connect_mod_db().}
 
-\item{input_table}{Source table containing call-level records (default \code{"calls"}).
-Must contain at least: \code{sample_name}, \code{chrom}, \code{start}, \code{call_code}.}
+\item{input_table}{Raw calls, or a position-count table with num_calls and the
+requested count columns. Position inputs are anchored at start.}
 
-\item{output_table}{Destination window table name (default \code{"windows"}).}
+\item{output_table}{Name of the completed window table.}
 
-\item{window_size}{Integer window width in bases (default \code{1000}).}
+\item{window_size}{Positive integer window width, default 1000 bases.}
 
-\item{step_size}{Step, in bases, used to create staggered window offsets
-(default \code{10}). Offsets are \code{seq(1, window_size - 1, by = step_size)}.}
+\item{step_size}{Positive integer distance between window starts, default 10.}
 
-\item{chrs}{Optional character vector of chromosome filters. If \code{NULL} (default),
-all chromosomes present in the data are used.}
+\item{chrs}{Optional chromosome names; NULL selects all chromosomes.}
 
-\item{samples}{Optional character vector of \code{sample_name}s to include. If \code{NULL},
-all samples present in \code{input_table} are processed.}
+\item{samples}{Optional sample names; NULL selects all samples.}
 
-\item{mod_code}{Character vector of modification specs to count (single codes or
-\code{"code1 + code2"} combinations). Default \code{c("m","h","m + h")}.}
+\item{mod_code}{Modification codes or combinations, e.g. c("m", "h", "m + h").}
 
-\item{unmod_code}{Call code representing unmodified (default \code{"-"}).}
+\item{unmod_code}{Unmodified call code, default "-".}
 
-\item{unmod_label}{Label used to name unmodified columns (default \code{"c"}).}
+\item{unmod_label}{Output label for unmodified counts, default "c".}
 
-\item{min_num_calls}{Minimum total calls required for a window to be written
-(default \code{1}). Windows below this threshold are skipped.}
+\item{min_num_calls}{Minimum calls per emitted window, at least one.}
 
-\item{batch_size}{Ignored. Kept for backward compatibility. The function now
-processes one chromosome at a time and issues a \code{CHECKPOINT} after each,
-so manual batching is unnecessary.}
+\item{batch_size}{Maximum windows per SQL batch, default 10000 when NULL.
+This controls window output size, not the raw input or the DuckDB memory cap.}
 
-\item{overwrite}{If \code{TRUE} and \code{output_table} exists, it is dropped before writing.}
+\item{overwrite}{Allow replacement of an existing output. Its previous contents
+are retained under a version name recorded by get_mod_window_status().}
+
+\item{resume}{Resume an unfinished matching run, default TRUE. Parameters and
+an input content fingerprint must match. FALSE starts a new run and retains
+the old run's intermediate data for inspection.}
+
+\item{progress}{Display progress; interactive sessions show a progress bar,
+non-interactive sessions report partitions and periodic batch progress.}
 }
 \value{
-(Invisibly) a \code{"mod_db"} object pointing to the same DB file with
-  \code{current_table} set to \code{output_table}. The created table has columns:
-  \itemize{
-    \item \code{sample_name}, \code{chrom}, \code{start}, \code{end},
-          \code{num_sites}, \code{num_calls},
-    \item for each label in \code{c(unmod_label, parsed(mod_code))}:
-          \code{<label>_counts}, \code{<label>_frac}.
-  }
-  \code{last_result} is set to a tibble with columns \code{sample_name} and \code{n}
-  (row count per sample in the output table).
+Invisibly, mod_db with current_table and per-sample output row counts
+  in last_result. Use get_mod_window_status() to inspect recovery/version state.
 }
 \description{
-Aggregates call-level rows from \code{input_table} (typically \code{"calls"})
-into per-sample window summaries written to \code{output_table} (default \code{"windows"}).
-Windows are created using a \strong{tiling + offsets} strategy so that every
-\code{start} position is assigned to one or more windows depending on the
-\code{step_size}. For each window the function computes:
-total modification sites, total calls, per-class counts, and per-class fractions.
+Computes window counts using cumulative position counts and endpoint lookups.
+No position-by-offset cross product or locus data frame is created in R.
 }
 \details{
-The function processes one chromosome at a time. For each chromosome it:
-\enumerate{
-  \item Aggregates per-position call counts for all samples into a persistent
-        staging table (not a temporary table, so DuckDB can page it to disk).
-  \item Handles all window offsets in a single SQL pass using a
-        \code{CROSS JOIN} with an inline offset list (\code{unnest}), avoiding
-        \eqn{N_{\text{offsets}}} redundant scans of the staging data.
-  \item Inserts the window summaries into \code{output_table} and issues a
-        \code{CHECKPOINT} to flush completed work to disk before moving on.
-}
-Window assignment uses: \deqn{win\_start = start - ((start - offset) \bmod window\_size).}
-}
-\section{How modification codes work}{
+Windows use a zero-origin grid and 0-based half-open coordinates:
+[k * step_size, k * step_size + window_size). Only windows containing calls
+are considered. Empty genomic gaps are skipped. Width need not be divisible
+by step, and step may exceed width. Calls at position zero are retained.
+Window ends are not clipped because contig lengths are not required.
 
-Pass \code{mod_code} as single codes (e.g. \code{"m"}, \code{"h"}, \code{"a"})
-or combinations with \code{"+"} (e.g. \code{"m + h"}). Labels are created by
-removing spaces and \code{"+"} (e.g. \code{"m + h"} → \code{"mh"}). For each
-label the table includes \code{<label>_counts} and \code{<label>_frac}. The
-unmodified class is defined by \code{unmod_code} (default \code{"-"}), named
-using \code{unmod_label} (default \code{"c"} → \code{c_counts}, \code{c_frac}).
-}
+These coordinates correct the legacy offset implementation. Existing tables
+are not relabeled or automatically migrated. Recompute summaries from calls
+to adopt the new coordinates; legacy position tables may have lost position
+zero and must first be rebuilt from calls.
 
-\examples{
-\dontrun{
-# Default m/h windows (1kb windows, 10bp staggered offsets)
-summarize_mod_windows("my_db.mod.db")
-
-# Custom mod codes with a novel 'a' code and stricter filtering
-summarize_mod_windows(
-  mod_db        = "my_db.mod.db",
-  mod_code      = c("a", "m + h"),
-  min_num_calls = 25,
-  window_size   = 2000,
-  step_size     = 20
-)
-
-# Limit to selected samples and chromosomes; recreate table if present
-summarize_mod_windows(
-  mod_db       = "my_db.mod.db",
-  samples      = c("Astrocytes","Blood_Plasma"),
-  chrs         = c("chr1","chrX"),
-  overwrite    = TRUE
-)
-}
-
-}
-\seealso{
-\code{\link{make_mod_db}},
-\code{\link{summarize_mod_positions}},
-\code{\link{summarize_mod_regions}},
-\code{\link{calc_mod_diff}}
+Persistent per-sample/chromosome prefix tables and batch checkpoints live in
+the database, independently of disposable scratch. Building each prefix is
+a SQL aggregation/sort that can spill under the connection memory limit; it
+is not subdivided by batch_size. Window output is bounded by batch_size.
+No raw cohort data enters R. An initial fingerprint scan detects changed
+inputs on restart. Completed output is published by a transactional rename.
 }

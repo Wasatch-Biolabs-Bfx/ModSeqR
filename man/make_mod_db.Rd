@@ -40,13 +40,13 @@ If \code{NULL}, all chromosomes are included.}
 \item{flag}{Optional numeric flag value to require; if \code{NULL}, no flag filter.}
 
 \item{threads}{Integer DuckDB thread count. If \code{NULL}, an internal heuristic
-(all-but-one core) is used.}
+(up to four cores) is used.}
 
 \item{memory_limit}{DuckDB memory limit string (e.g. \code{"16384MB"}).
-If \code{NULL}, an internal heuristic (~75\% of detected RAM) is used.}
+If \code{NULL}, an internal heuristic (~50\% of detected RAM) is used.}
 
 \item{temp_dir}{Directory DuckDB uses for spill-to-disk scratch files.
-If \code{NULL}, a subdirectory of \code{tempdir()} is used.}
+If \code{NULL}, a directory beside the database is used.}
 
 \item{batch_size}{Optional integer number of \code{.ch3} files to process per batch.
 If \code{NULL}, all files are processed in one batch.}

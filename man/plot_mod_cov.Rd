@@ -39,10 +39,13 @@ methylation sequencing experiments. It can handle both positional and regional
 methylation data.
 }
 \examples{
- # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
+\dontrun{
+ # Requires an existing database with a positions table.
+ mod_db <- connect_mod_db("my_data.mod.db")
 
  # Get coverage statistics for the 'positions' input table without plotting
- plot_mod_cov(mod_db = mod_db, input_table = "positions")
+ plot_mod_cov(mod_db = mod_db, input_table = "positions", plot = FALSE)
+ disconnect_mod_db(mod_db)
+}
 
 }

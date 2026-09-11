@@ -28,9 +28,9 @@
 #'   (overdispersion-corrected proportion test that approximates \code{beta_bin}).
 #'   \strong{R-backed} (per-locus statistics in R, processed one chromosome at a
 #'   time and optionally parallelised with \code{n_cores}): \code{"fast_fisher"},
-#'   \code{"r_fisher"}, \code{"log_reg"}, and \code{"beta_bin"} (exact
-#'   beta-binomial likelihood-ratio test). Peak memory is bounded to a single
-#'   chromosome regardless of method.
+#'   \code{"r_fisher"}, \code{"log_reg"}, and \code{"beta_bin"}
+#'   (beta-binomial likelihood-ratio test). Numerical input is bounded by
+#'   loci_per_batch and cohort size.
 #' @param min_sites Minimum number of distinct modification sites (e.g., CpGs)
 #'   required per sample within a window. Windows where any sample has fewer
 #'   than this many sites with calls are dropped before testing. This filters
@@ -56,30 +56,26 @@
 #'   the entire window is dropped (all samples, both groups). Only applies
 #'   when the input table contains both \code{num_calls} and \code{num_sites}
 #'   columns. Default is \code{NULL} (no filtering).
-#' @param n_cores Number of CPU cores for the R-backed tests (\code{fast_fisher},
-#'   \code{r_fisher}, \code{beta_bin}, \code{log_reg}). When > 1, the genome is
-#'   split into balanced position chunks and tested in parallel via a fork-based
-#'   worker pool (each worker opens its own read-only DuckDB connection; results
-#'   are written by the parent). Default 1 (serial). Ignored by the in-DuckDB
-#'   tests (\code{wilcox}, \code{welch_t}, \code{prop_z}, \code{quasi_bin}).
-#'   Uses \code{parallel::mclapply} (no effect on Windows).
-#' @param overwrite If TRUE and output_table exists, it is dropped before writing.
-#' @param call_type Deprecated. Use \code{input_table} instead.
+#' @param n_cores Number of PSOCK workers for R-backed tests, default 1.
+#'   Workers process separate chromosomes in bounded locus batches and return
+#'   Parquet paths. The configured engine memory allowance is shared between
+#'   parent and workers. Ignored by SQL methods.
+#' @param overwrite Replace an existing output only after all tests and global
+#'   correction succeed. FALSE rejects an existing output.
+#' @param call_type Deprecated. Use input_table instead.
+#' @param loci_per_batch Maximum complete loci per numerical batch, default 1000.
+#'   The effective size is also capped at approximately 250000 sample-locus rows
+#'   for input with one row per sample/locus. One locus is never split by sample.
 #'
 #' @details
-#' The function connects to the specified DuckDB database, retrieves methylation data from
-#' \code{input_table}, and summarizes it for cases and controls. All calc types are
-#' processed \strong{one chromosome at a time} (see \code{.calc_diff_stream_by_chrom}):
-#' each chromosome is tested and its results streamed to the output table before the next
-#' chromosome is read, so only one chromosome's results ever reside in R. \code{wilcox}
-#' computes its rank-sum inside DuckDB per chromosome and collects only the compact
-#' per-window result; \code{fast_fisher}, \code{r_fisher}, \code{log_reg}, and
-#' \code{beta_bin} compute their per-locus statistics in R. BH p-value adjustment and final
-#' sorting are performed entirely in DuckDB using window functions.
+#' Samples are validated using SQL DISTINCT. A chromosome input is staged and
+#' clustered once on disk before processing bounded complete-locus batches.
+#' SQL methods write directly to the database; R-backed methods collect only a
+#' batch. Chromosome staging, sorting and global BH correction may spill under
+#' the connection memory limit. R buffers and worker overhead are additional
+#' memory consumers. This method does not yet resume interrupted tests.
 #'
-#' \strong{Memory note:} per-chromosome streaming bounds peak memory to the largest
-#' single chromosome. \code{wilcox} remains the cheapest option since its locus-level
-#' ranking stays in DuckDB and only per-window summaries are collected.
+#' BH correction is performed globally, after the batches have been combined.
 #'
 #' @return Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
 #'   the output table name and \code{last_result} set to a data frame preview (head) of the result
@@ -121,9 +117,11 @@ calc_mod_diff <- function(mod_db,
                           min_cov_group = NULL,
                           n_cores = 1L,
                           overwrite = TRUE,
-                          call_type = NULL)
+                          call_type = NULL,
+                          loci_per_batch = 1000L)
 {
   start_time <- Sys.time()
+  loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch", 1000000)
 
   # Open the database connection
   mod_db <- .modhelper_connectDB(mod_db)
@@ -174,13 +172,17 @@ calc_mod_diff <- function(mod_db,
     mod_diff_table <- output_table
   }
 
-  if (DBI::dbExistsTable(.get_con(mod_db), mod_diff_table)) {
-    if (overwrite) {
-      DBI::dbRemoveTable(.get_con(mod_db), mod_diff_table)
-    } else {
-      stop("Output table '", mod_diff_table, "' already exists. Set overwrite = TRUE or choose a different output_table.")
-    }
-  }
+  if (identical(input_table, mod_diff_table)) stop("input_table and output_table must differ.")
+  mod_diff_id <- as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), mod_diff_table))
+
+  if (DBI::dbExistsTable(.get_con(mod_db), mod_diff_table) && !overwrite)
+    stop("Output table '", mod_diff_table, "' already exists. Set overwrite = TRUE or choose a different output_table.")
+  requested_output <- mod_diff_table
+  mod_diff_table <- basename(tempfile("_modseqr_diff_result_"))
+  mod_diff_id <- as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), mod_diff_table))
+  staging_name <- mod_diff_table
+  on.exit(try(DBI::dbExecute(.get_con(mod_db), paste("DROP TABLE IF EXISTS",
+    DBI::dbQuoteIdentifier(.get_con(mod_db), staging_name))), silent = TRUE), add = TRUE)
 
   in_dat <-
     dplyr::tbl(.get_con(mod_db), input_table) |>
@@ -362,7 +364,7 @@ calc_mod_diff <- function(mod_db,
   }
 
   # Check sample names present
-  all_samples <- unique(dplyr::pull(in_dat, sample_name))
+  all_samples <- dplyr::pull(dplyr::distinct(in_dat, sample_name), sample_name)
   if (any(!cases %in% all_samples)) {
     missing <- paste(cases[!cases %in% all_samples], collapse = ", ")
     stop("Check case names - some case samples are missing from the data: ", missing)
@@ -403,43 +405,20 @@ calc_mod_diff <- function(mod_db,
     quasi_bin = .calc_diff_quasi_bin
   )
 
-  if (calc_type %in% names(indb_lazy)) {
-    result  <- indb_lazy[[calc_type]](in_dat) |>
-      dplyr::rename_with(~ gsub("^mod", mod_type, .x))
-    raw_sql <- as.character(dbplyr::sql_render(result))
-    DBI::dbExecute(con, sprintf("CREATE TABLE %s AS %s", mod_diff_table, raw_sql))
+  sql_methods <- c(indb_lazy, list(wilcox = .calc_diff_wilcox))
+  if (calc_type %in% names(sql_methods)) {
+    per_batch <- function(slice, gv) sql_methods[[calc_type]](slice)
+    .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
+                               loci_per_batch = loci_per_batch)
   } else {
-    # Remaining tests populate `mod_diff_table` one chromosome at a time via
-    # .calc_diff_stream_by_chrom(), so peak memory is bounded to a single
-    # chromosome rather than the whole genome.
-    #   * wilcox computes its rank-sum in DuckDB but per chromosome: only the
-    #     compact per-window result is collected into R before being appended.
-    #     Ranking is PARTITION BY the locus group_vars, so per-chromosome slicing
-    #     is exactly equivalent to a genome-wide pass -- no window spans chroms.
-    #   * fast_fisher / r_fisher / beta_bin / log_reg compute their per-locus
-    #     statistic in R. With n_cores > 1 these are spread across a fork-based
-    #     worker pool (see .calc_diff_stream_parallel); n_cores = 1 runs serially.
-    per_chrom_fun <- switch(calc_type,
-      wilcox      = function(slice, gv) dplyr::collect(.calc_diff_wilcox(slice)),
-      fast_fisher = function(slice, gv) .calc_diff_fisher(slice, gv, calc_type = "fast_fisher"),
-      r_fisher    = function(slice, gv) .calc_diff_fisher(slice, gv, calc_type = "r_fisher"),
-      beta_bin    = function(slice, gv) .calc_diff_betabin(slice, gv),
-      log_reg     = function(slice, gv) .calc_diff_logreg(slice, gv),
-      stop("Unknown calc_type: ", calc_type,
-           ". Use 'beta_bin', 'fast_fisher', 'r_fisher', 'log_reg', 'wilcox', ",
-           "'welch_t', 'prop_z', or 'quasi_bin'.")
-    )
-
-    use_parallel <- !identical(calc_type, "wilcox") &&
-      !is.null(n_cores) && n_cores > 1L
-    if (use_parallel) {
+    per_batch <- .diff_r_method(calc_type)
+    if (!is.null(n_cores) && n_cores > 1L) {
       .calc_diff_stream_parallel(mod_db, input_table, mod_counts_col,
-                                 cases, controls, min_sites,
-                                 min_cov_sample, min_cov_group,
-                                 con, mod_diff_table, mod_type,
-                                 calc_type, n_cores)
+        cases, controls, min_sites, min_cov_sample, min_cov_group,
+        con, mod_diff_table, mod_type, calc_type, n_cores, loci_per_batch)
     } else {
-      .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_chrom_fun)
+      .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
+                                 loci_per_batch = loci_per_batch)
     }
   }
 
@@ -453,13 +432,13 @@ calc_mod_diff <- function(mod_db,
       all(c("num_samples_case", "num_samples_control") %in%
           DBI::dbListFields(con, mod_diff_table))) {
     floor_n <- if (!is.null(min_samples) && min_samples > 0) as.integer(min_samples) else 1L
-    n_pre <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_table))$n
+    n_pre <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_id))$n
     DBI::dbExecute(con, sprintf(
       "DELETE FROM %s
        WHERE num_samples_case IS NULL OR num_samples_control IS NULL
           OR num_samples_case < %d OR num_samples_control < %d",
-      mod_diff_table, floor_n, floor_n))
-    n_post <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_table))$n
+      mod_diff_id, floor_n, floor_n))
+    n_post <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_id))$n
     if (n_post < n_pre) {
       message("Coverage filter (min_samples = ", floor_n, " per group): kept ",
               format(n_post, big.mark = ","), " of ", format(n_pre, big.mark = ","),
@@ -503,8 +482,15 @@ calc_mod_diff <- function(mod_db,
        CASE WHEN p_val IS NULL THEN NULL ELSE GREATEST(_p_adj, %.17g) END AS p_adjust
      FROM bh_cummin
      ORDER BY _p_adj NULLS LAST",
-    mod_diff_table, mod_diff_table, dbl_min, dbl_min
+    mod_diff_id, mod_diff_id, dbl_min, dbl_min
   ))
+
+  DBI::dbWithTransaction(con, {
+    if (DBI::dbExistsTable(con, requested_output)) DBI::dbRemoveTable(con, requested_output)
+    DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", mod_diff_id,
+      DBI::dbQuoteIdentifier(con, requested_output)))
+  })
+  mod_diff_table <- requested_output
 
   end_time <- Sys.time()
   total_time_difftime <- end_time - start_time
@@ -540,48 +526,6 @@ calc_mod_diff <- function(mod_db,
 }
 
 
-
-## Stream an R-backed differential test one chromosome at a time.
-##
-## For calc types that must compute their per-locus statistic in R
-## (fast_fisher, r_fisher, beta_bin, log_reg), this iterates over the
-## chromosomes present in `in_dat`, hands each chromosome's lazy slice to
-## `per_chrom_fun(slice, group_vars)` (which returns a locus-level data.frame),
-## applies the mod_type column rename, and appends that chromosome's rows
-## straight into `out_table` before moving on. Only one chromosome's data is
-## ever materialized in R, and the full result never accumulates in memory.
-##
-## If `in_dat` has no `chrom` grouping column (it always does for positions /
-## windows / regions tables), the whole table is processed as a single chunk.
-.calc_diff_stream_by_chrom <- function(in_dat, con, out_table, mod_type, per_chrom_fun)
-{
-  group_vars <- setdiff(colnames(in_dat),
-                        c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites"))
-
-  if ("chrom" %in% group_vars) {
-    chroms <- in_dat |> dplyr::distinct(chrom) |> dplyr::pull(chrom)
-  } else {
-    chroms <- NA_character_   # single pass over the whole table
-  }
-
-  wrote_any <- FALSE
-  for (chr in chroms) {
-    slice <- if (is.na(chr)) in_dat else dplyr::filter(in_dat, chrom == chr)
-
-    res <- per_chrom_fun(slice, group_vars)
-    if (is.null(res) || nrow(res) == 0) next
-
-    res <- dplyr::rename_with(res, ~ gsub("^mod", mod_type, .x))
-    DBI::dbWriteTable(con, out_table, as.data.frame(res), append = wrote_any)
-    wrote_any <- TRUE
-  }
-
-  if (!wrote_any) {
-    stop("calc_mod_diff(): no loci had calls in both groups (or all were ",
-         "removed by filtering). Nothing was written to '", out_table, "'.")
-  }
-  invisible(out_table)
-}
 
 
 ## Rebuild the differential input lazy tbl from scratch on a given connection.
@@ -643,113 +587,6 @@ calc_mod_diff <- function(mod_db,
   }
 
   d
-}
-
-
-## Parallel variant of .calc_diff_stream_by_chrom for the R-backed tests.
-##
-## This DuckDB build takes an exclusive lock on a .mod.db file even for
-## read-only access, so worker processes cannot open the shared database
-## concurrently. Instead the parent exports the per-sample input (already
-## labelled with exp_group and min_sites-filtered) to a chrom-partitioned
-## Parquet dataset in a single scan; each PSOCK worker then reads ONE
-## chromosome's Parquet partition through its own in-memory DuckDB (Parquet
-## files carry no lock and are safe to read concurrently), tests it, and returns
-## the compact per-locus data.frame. The parent's connection is never dropped.
-## Work is chunked by chromosome; the largest human chromosome is ~8% of loci,
-## comfortably under 1/n_cores for typical core counts, so load stays balanced.
-.calc_diff_stream_parallel <- function(mod_db, input_table, mod_counts_col,
-                                       cases, controls, min_sites,
-                                       min_cov_sample, min_cov_group,
-                                       con, out_table, mod_type, calc_type, n_cores)
-{
-  base_tmp <- mod_db$config$temp_dir %||% file.path(tempdir(), "modseqr_duckdb_tmp")
-
-  in_dat <- .build_diff_in_dat(con, input_table, mod_counts_col,
-                               cases, controls, min_sites,
-                               min_cov_sample, min_cov_group)
-  if (!"chrom" %in% colnames(in_dat)) {
-    # No chromosome column to partition on: fall back to serial.
-    per_chrom_fun <- switch(calc_type,
-      fast_fisher = function(s, gv) .calc_diff_fisher(s, gv, calc_type = "fast_fisher"),
-      r_fisher    = function(s, gv) .calc_diff_fisher(s, gv, calc_type = "r_fisher"),
-      beta_bin    = function(s, gv) .calc_diff_betabin(s, gv),
-      log_reg     = function(s, gv) .calc_diff_logreg(s, gv))
-    .calc_diff_stream_by_chrom(in_dat, con, out_table, mod_type, per_chrom_fun)
-    return(con)
-  }
-
-  chroms <- sort(dplyr::pull(dplyr::distinct(in_dat, chrom), chrom))
-  if (length(chroms) == 0) {
-    stop("calc_mod_diff(): input table '", input_table, "' has no rows to test.")
-  }
-
-  # Export the labelled per-sample input to a chrom-partitioned Parquet dataset.
-  export_dir <- file.path(base_tmp,
-                          sprintf("modseqr_paralleldiff_%d_%d",
-                                  Sys.getpid(), as.integer(Sys.time())))
-  unlink(export_dir, recursive = TRUE)
-  dir.create(export_dir, recursive = TRUE, showWarnings = FALSE)
-  src_sql <- as.character(dbplyr::sql_render(in_dat))
-  DBI::dbExecute(con, sprintf(
-    "COPY (%s) TO '%s' (FORMAT parquet, PARTITION_BY (chrom), OVERWRITE_OR_IGNORE)",
-    src_sql, export_dir))
-  on.exit(unlink(export_dir, recursive = TRUE), add = TRUE)
-
-  cl <- parallel::makeCluster(min(as.integer(n_cores), length(chroms)))
-  on.exit(parallel::stopCluster(cl), add = TRUE)
-  parallel::clusterCall(cl, function(libs) {
-    .libPaths(libs)
-    suppressMessages(requireNamespace("ModSeqR", quietly = TRUE))
-    invisible(NULL)
-  }, .libPaths())
-
-  results <- parallel::parLapply(cl, chroms, .calc_diff_parallel_worker,
-                                 export_dir = export_dir, mod_type = mod_type,
-                                 calc_type = calc_type)
-
-  wrote_any <- FALSE
-  for (res in results) {
-    if (is.null(res) || nrow(res) == 0) next
-    DBI::dbWriteTable(con, out_table, res, append = wrote_any)
-    wrote_any <- TRUE
-  }
-  if (!wrote_any) {
-    stop("calc_mod_diff(): no loci had calls in both groups (or all were removed ",
-         "by filtering). Nothing was written to '", out_table, "'.")
-  }
-  con
-}
-
-
-## One PSOCK worker: read a single chromosome's Parquet partition via a private
-## in-memory DuckDB (no shared-file lock), test it, return the per-locus frame.
-## Top-level (not a closure) so it serialises by namespace reference. The
-## exported Parquet already carries exp_group and the renamed `mod_counts`
-## column, and hive partitioning restores `chrom`.
-.calc_diff_parallel_worker <- function(chrom, export_dir, mod_type, calc_type)
-{
-  wcon <- DBI::dbConnect(duckdb::duckdb())   # in-memory: no file lock
-  on.exit(tryCatch(DBI::dbDisconnect(wcon, shutdown = TRUE), error = function(e) NULL),
-          add = TRUE)
-
-  glob <- file.path(export_dir, "**", "*.parquet")
-  q <- sprintf(
-    "SELECT * FROM read_parquet('%s', hive_partitioning = true) WHERE chrom = '%s'",
-    glob, gsub("'", "''", chrom))
-  in_dat <- dplyr::tbl(wcon, dplyr::sql(q))
-  gv <- setdiff(colnames(in_dat),
-                c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites"))
-
-  res <- switch(calc_type,
-    fast_fisher = .calc_diff_fisher(in_dat, gv, calc_type = "fast_fisher"),
-    r_fisher    = .calc_diff_fisher(in_dat, gv, calc_type = "r_fisher"),
-    beta_bin    = .calc_diff_betabin(in_dat, gv),
-    log_reg     = .calc_diff_logreg(in_dat, gv),
-    stop("Unknown calc_type: ", calc_type))
-
-  if (is.null(res) || nrow(res) == 0) return(NULL)
-  as.data.frame(dplyr::rename_with(res, ~ gsub("^mod", mod_type, .x)))
 }
 
 
@@ -888,10 +725,10 @@ calc_mod_diff <- function(mod_db,
 
 
 ## Calculate p-values using Fisher exact test, for one chromosome's slice.
-## Called once per chromosome by .calc_diff_stream_by_chrom(). Runs a single SQL
+## Called once per complete-locus batch by .calc_diff_stream_by_chrom(). Runs a single SQL
 ## conditional aggregation over the slice (one row per locus, already pivoted),
 ## collects that compact result into R, runs vectorized Fisher, and returns a
-## data frame. Peak R memory is bounded to a single chromosome's loci.
+## data frame. R input is bounded to the current locus batch.
 .calc_diff_fisher <- function(in_dat, group_vars, calc_type)
 {
   con <- dbplyr::remote_con(in_dat)
@@ -1047,11 +884,11 @@ calc_mod_diff <- function(mod_db,
   grp <- as.integer(exp_group[ok] == "case")
 
   fit_null <- tryCatch(
-    glm.fit(cbind(1),      mf, weights = w, family = binomial()),
+    glm.fit(matrix(1, nrow = length(mf), ncol = 1), mf, weights = w, family = stats::binomial()),
     error = function(e) NULL
   )
   fit_alt <- tryCatch(
-    glm.fit(cbind(1, grp), mf, weights = w, family = binomial()),
+    glm.fit(cbind(1, grp), mf, weights = w, family = stats::binomial()),
     error = function(e) NULL
   )
 

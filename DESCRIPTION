@@ -1,7 +1,7 @@
 Package: ModSeqR
 Type: Package
 Title: Process and Analyze Nanopore Sequencing Methylation Data
-Version: 1.3.1
+Version: 2.0.0.9000
 Authors@R:
     c(
       person(given = "Hailey", family = "Zimmerman", email = "hailey@renewbt.com", role = c("aut", "cre")),
@@ -21,9 +21,15 @@ Imports:
     dbplot,
     dplyr,
     dbplyr,
-    duckdb,
+    duckdb (>= 1.3.0),
     duckplyr,
     ggplot2,
+    glue,
+    rlang,
+    tibble,
+    withr,
+    fs,
+    MASS,
     parallel,
     progress,
     tidyr,

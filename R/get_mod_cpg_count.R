@@ -51,10 +51,10 @@ get_mod_cpg_count <- function(mod_db, table_name = "calls") {
     return(invisible(NULL))
   }
   
-  # Query unique CpG (based on start + end positions)
+  # Query unique CpG (based on chromosome + start + end positions)
   query <- paste0(
     "SELECT COUNT(*) AS unique_cpgs FROM (",
-    "SELECT DISTINCT start, \"end\" FROM ", table_name,
+    "SELECT DISTINCT chrom, start, \"end\" FROM ", table_name,
     ")"
   )
   
@@ -65,7 +65,7 @@ get_mod_cpg_count <- function(mod_db, table_name = "calls") {
   cat("=================================================\n",
       "          Unique CpG Count in Calls Table        \n",
       "=================================================\n")
-  cat("Unique CpG sites (by start+end):", result$unique_cpgs, "\n")
+  cat("Unique CpG sites (by chromosome+start+end):", result$unique_cpgs, "\n")
   
   invisible(result$unique_cpgs)
 }

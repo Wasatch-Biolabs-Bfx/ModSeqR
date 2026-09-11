@@ -1,0 +1,3 @@
+"implementation","samples","positions_per_sample","input_rows","logical_offset_rows","memory_limit","threads","seconds","status","message"
+"integration",20,25000,5e+05,5e+07,"256MB",2,1.551,"complete",""
+"foundation",20,25000,5e+05,0,"256MB",2,1.89,"complete",""

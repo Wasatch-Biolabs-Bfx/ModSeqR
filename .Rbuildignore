@@ -1,0 +1,9 @@
+^review$
+^docs$
+^\.\.Rcheck$
+^\.DS_Store$
+^example_funcs\.R$
+^_pkgdown\.yml$
+^\.claude$
+^\.github$
+^vignettes/\.ch3\.db$
