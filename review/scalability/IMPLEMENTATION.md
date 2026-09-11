@@ -1,5 +1,7 @@
 # Scalability foundation implementation
 
+Follow-up: [direct logistic and compiled beta-binomial implementation](NUMERICS.md) records the subsequent numerical optimization, benchmarks and validation. The measurements below describe the earlier foundation milestone.
+
 Prepared 11 September 2026 on branch `codex/scalability-foundation`, based on the fetched integration commit `02ae2637c983798cc0e5fe58c46d05290082b343`. That integration includes main commit `c87c41018c2e4bf0c8e1c2928baa6372c927616f`. The [review and plan](PLAN.md) records the original findings and the maintainer's decisions. This milestone implements the first execution changes; it does not complete the entire plan.
 
 ## Delivered

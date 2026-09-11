@@ -18,6 +18,8 @@ The website at [wasatch-biolabs-bfx.github.io/ModSeqR/](https://wasatch-biolabs-
 
 ## Installation
 
+The development branch includes compiled statistical routines. Installing it from source requires Rcpp and a C++17 compiler (Rtools on Windows, Xcode Command Line Tools on macOS, or a suitable compiler on Linux).
+
 For easy visualization and data management, we encourage you to download and use RStudio.
 RStudio download instructions can be found [here](https://posit.co/download/rstudio-desktop/).
 

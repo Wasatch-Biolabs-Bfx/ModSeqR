@@ -1,0 +1,233 @@
+* using log directory ‘/private/tmp/ModSeqR.Rcheck’
+* using R version 4.6.1 (2026-06-24)
+* using platform: aarch64-apple-darwin23
+* R was compiled by
+    Apple clang version 17.0.0 (clang-1700.3.19.1)
+    GNU Fortran (GCC) 14.2.0
+* running under: macOS Tahoe 26.3.1
+* using session charset: UTF-8
+* current time: 2026-09-11 20:25:47 UTC
+* using options ‘--no-manual --ignore-vignettes’
+* checking for file ‘ModSeqR/DESCRIPTION’ ... OK
+* checking extension type ... Package
+* this is package ‘ModSeqR’ version ‘2.0.0.9000’
+* package encoding: UTF-8
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for executable files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* checking whether package ‘ModSeqR’ can be installed ... OK
+* used C++ compiler: ‘Apple clang version 21.0.0 (clang-2100.1.1.101)’
+* used SDK: ‘MacOSX26.5.sdk’
+* checking C++ specification ... INFO
+  specified C++17
+* checking installed package size ... INFO
+  installed size is  6.6Mb
+  sub-directories of 1Mb or more:
+    help   1.0Mb
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... WARNING
+Found the following files with non-ASCII characters:
+  R/trim_mod_reads.R
+  R/zzz.R
+Portable packages must use only ASCII characters in their R code and
+NAMESPACE directives, except perhaps in comments.
+Use \uxxxx escapes for other characters.
+Function ‘tools::showNonASCIIfile’ can help in finding non-ASCII
+characters in files.
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking whether startup messages can be suppressed ... OK
+* checking dependencies in R code ... NOTE
+Namespaces in Imports field not imported from:
+  ‘duckplyr’ ‘progress’ ‘withr’
+  All declared Imports should be used.
+There are ::: calls to the package's namespace in its code. A package
+  almost never needs to use ::: for its own objects:
+  ‘.modhelper_cleanup’ ‘.modhelper_connectDB’
+* checking S3 generic/method consistency ... WARNING
+print:
+  function(x, ...)
+print.mod_db:
+  function(mod_db)
+See section ‘Generic functions and methods’ in the ‘Writing R
+Extensions’ manual.
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... NOTE
+File ‘ModSeqR/R/modhelper_onLoad.R’:
+  .onLoad calls:
+    message("The 'duckdb' package is required but not installed. Installing it now...")
+
+Package startup functions should use ‘packageStartupMessage’ to
+  generate messages.
+See section ‘Good practice’ in '?.onAttach'.
+
+.build_diff_in_dat: no visible binding for global variable
+  ‘sample_name’
+.build_diff_in_dat: no visible binding for global variable ‘num_calls’
+.build_diff_in_dat: no visible binding for global variable ‘exp_group’
+.build_diff_in_dat: no visible binding for global variable ‘num_sites’
+.build_diff_in_dat: no visible binding for global variable
+  ‘cov_per_site’
+.build_diff_in_dat: no visible binding for global variable
+  ‘num_calls_grp’
+.build_diff_in_dat: no visible binding for global variable
+  ‘num_sites_grp’
+.build_diff_in_dat: no visible binding for global variable
+  ‘cov_per_site_grp’
+.calc_diff_stream_by_chrom: no visible binding for global variable
+  ‘chrom’
+.calc_diff_stream_parallel: no visible binding for global variable
+  ‘chrom’
+.onLoad: no visible global function definition for ‘install.packages’
+calc_mod_diff: no visible binding for global variable ‘sample_name’
+calc_mod_diff: no visible binding for global variable ‘num_calls’
+calc_mod_diff: no visible binding for global variable ‘exp_group’
+calc_mod_diff: no visible binding for global variable ‘n’
+calc_mod_diff: no visible binding for global variable ‘num_sites’
+calc_mod_diff: no visible binding for global variable ‘cov_per_site’
+calc_mod_diff: no visible binding for global variable ‘num_calls_grp’
+calc_mod_diff: no visible binding for global variable ‘num_sites_grp’
+calc_mod_diff: no visible binding for global variable
+  ‘cov_per_site_grp’
+calc_mod_diff: no visible global function definition for ‘head’
+calc_mod_samplecor: no visible binding for global variable ‘mh_frac’
+calc_mod_samplecor: no visible binding for global variable
+  ‘region_name’
+calc_mod_samplecor: no visible binding for global variable
+  ‘sample_name’
+calc_mod_samplecor: no visible binding for global variable ‘chrom’
+calc_mod_samplecor: no visible binding for global variable ‘start’
+calc_mod_samplecor: no visible binding for global variable ‘end’
+calc_mod_samplecor: no visible binding for global variable ‘chr_pos’
+calc_mod_samplecor: no visible binding for global variable ‘Var1’
+calc_mod_samplecor: no visible binding for global variable ‘Var2’
+classify_mod_reads: no visible binding for global variable
+  ‘classification’
+classify_mod_reads: no visible global function definition for ‘head’
+collapse_mod_windows: no visible binding for global variable
+  ‘sample_name’
+filter_mod_table: no visible binding for global variable ‘sample_name’
+get_mod_dbinfo: no visible binding for global variable ‘sample_name’
+get_mod_stats: no visible global function definition for ‘n’
+get_mod_stats: no visible binding for global variable ‘read_id’
+get_mod_stats: no visible binding for global variable ‘read_length’
+get_mod_stats: no visible binding for global variable ‘chrom’
+get_mod_stats: no visible binding for global variable ‘start’
+get_mod_stats: no visible binding for global variable ‘flag’
+get_mod_stats: no visible binding for global variable ‘n’
+get_mod_stats: no visible binding for global variable ‘call_prob’
+get_mod_stats: no visible binding for global variable ‘base_qual’
+make_mod_archive: no visible binding for global variable
+  ‘forward_read_position’
+make_mod_archive: no visible binding for global variable ‘read_id’
+make_mod_archive: no visible binding for global variable ‘chrom’
+make_mod_archive: no visible binding for global variable
+  ‘read_position’
+make_mod_archive: no visible binding for global variable ‘ref_position’
+make_mod_archive: no visible binding for global variable
+  ‘ref_mod_strand’
+make_mod_archive: no visible binding for global variable ‘read_length’
+make_mod_archive: no visible binding for global variable ‘query_kmer’
+make_mod_archive: no visible binding for global variable ‘call_prob’
+make_mod_archive: no visible binding for global variable ‘call_code’
+make_mod_archive: no visible binding for global variable ‘base_qual’
+make_mod_archive: no visible binding for global variable ‘flag’
+peek_mod_table: no visible global function definition for ‘head’
+plot_mod_cov: no visible global function definition for ‘n’
+plot_mod_cov: no visible binding for global variable ‘n’
+plot_mod_cov: no visible binding for global variable ‘coverage’
+plot_mod_diff: no visible binding for global variable ‘meth_diff’
+plot_mod_diff: no visible binding for global variable ‘p_val’
+plot_mod_diff: no visible binding for global variable ‘log_p’
+plot_mod_diff_density: no visible binding for global variable
+  ‘mh_frac_case’
+plot_mod_diff_density: no visible binding for global variable
+  ‘mh_frac_control’
+plot_mod_diff_density: no visible binding for global variable ‘x’
+plot_mod_diff_density: no visible binding for global variable ‘y’
+plot_mod_diff_density: no visible binding for global variable ‘z’
+plot_mod_modfrac: no visible global function definition for ‘n’
+plot_mod_modfrac: no visible binding for global variable ‘n’
+plot_mod_modfrac: no visible binding for global variable ‘mh_frac’
+plot_mod_modfrac: no visible binding for global variable ‘m_frac’
+plot_mod_modfrac: no visible binding for global variable
+  ‘methylation_value’
+plot_mod_pca: no visible binding for global variable ‘mh_frac’
+plot_mod_pca: no visible binding for global variable ‘region_name’
+plot_mod_pca: no visible binding for global variable ‘sample_name’
+plot_mod_pca: no visible binding for global variable ‘chrom’
+plot_mod_pca: no visible binding for global variable ‘start’
+plot_mod_pca: no visible binding for global variable ‘end’
+plot_mod_pca: no visible binding for global variable ‘window’
+plot_mod_pca: no visible binding for global variable ‘chr_pos’
+plot_mod_pca: no visible binding for global variable ‘PC1’
+plot_mod_pca: no visible binding for global variable ‘PC2’
+run_mod_dplyr: no visible binding for global variable ‘sample_name’
+run_mod_qc: no visible binding for global variable ‘m_frac’
+summarize_mod_positions: no visible binding for global variable
+  ‘sample_name’
+summarize_mod_reads: no visible binding for global variable ‘start’
+summarize_mod_reads: no visible binding for global variable
+  ‘sample_name’
+summarize_mod_reads: no visible global function definition for ‘head’
+summarize_mod_regions: no visible binding for global variable
+  ‘sample_name’
+trim_mod_reads: no visible binding for global variable ‘sample_name’
+Undefined global functions or variables:
+  base_qual call_code call_prob chr_pos chrom classification
+  cov_per_site cov_per_site_grp coverage end exp_group flag
+  forward_read_position head install.packages log_p m_frac meth_diff
+  methylation_value mh_frac mh_frac_case mh_frac_control n num_calls
+  num_calls_grp num_sites num_sites_grp p_val PC1 PC2 query_kmer
+  read_id read_length read_position ref_mod_strand ref_position
+  region_name sample_name start Var1 Var2 window x y z
+Consider adding
+  importFrom("stats", "end", "start", "window")
+  importFrom("utils", "head", "install.packages")
+to your NAMESPACE file.
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... NOTE
+Documented arguments not in \usage in Rd file 'dot-modhelper_purgeTables.Rd':
+  ‘mod_db’
+
+Functions with \usage entries need to have the appropriate \alias
+entries, and all their arguments documented.
+The \usage entries must correspond to syntactically valid R code.
+See chapter ‘Writing R documentation files’ in the ‘Writing R
+Extensions’ manual.
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking compilation flags in Makevars ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking for portable use of $(BLAS_LIBS) and $(LAPACK_LIBS) ... OK
+* checking use of PKG_*FLAGS in Makefiles ... OK
+* checking compiled code ... OK
+* checking files in ‘vignettes’ ... SKIPPED
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ... OK
+  Running ‘manual_validate.R’
+  Running ‘testthat.R’
+* DONE
+Status: 2 WARNINGs, 3 NOTEs

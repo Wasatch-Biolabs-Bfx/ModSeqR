@@ -1,3 +1,7 @@
+#' @useDynLib ModSeqR, .registration = TRUE
+#' @importFrom Rcpp evalCpp
+NULL
+
 #' ModSeqR: Methylation Data Analysis from Nanopore Sequencing
 #'
 #' ModSeqR is an R package developed by Wasatch Biolabs for efficient

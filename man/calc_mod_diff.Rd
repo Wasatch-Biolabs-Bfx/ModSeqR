@@ -119,6 +119,15 @@ batch. Chromosome staging, sorting and global BH correction may spill under
 the connection memory limit. R buffers and worker overhead are additional
 memory consumers. This method does not yet resume interrupted tests.
 
+The log_reg method computes the binomial likelihood-ratio test directly from
+grouped counts for an intercept-plus-group model, without iterative GLM fits.
+It does not support covariates or model biological overdispersion.
+The beta_bin method fits complete locus batches in C++ using analytical
+derivatives and R's L-BFGS-B optimizer. Its fit_status is ok, boundary, constant,
+invalid_counts, missing_group, nonconverged or non_nested. Failed fits have
+missing p-values; constant loci have p=1 and undefined dispersion.
+Bounds remain mu in [1e-12, 1-1e-12] and phi in [1e-6, 1-1e-6].
+
 BH correction is performed globally, after the batches have been combined.
 }
 \examples{

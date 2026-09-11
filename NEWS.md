@@ -1,5 +1,8 @@
 # ModSeqR 2.0.0.9000 — scalability foundation (development)
 
+- Compute `log_reg` from SQL-aggregated group counts and a vectorized binomial likelihood-ratio calculation; remove two iterative GLM fits per locus.
+- Fit `beta_bin` batches in C++ using R's L-BFGS-B optimizer, analytical gradients, cached likelihood constants and per-fit workspace release. Add `lrt_stat`, `fit_status`, `null_convergence` and `alt_convergence` to beta-binomial results; failed fits have missing p-values, and constant loci have p=1 with undefined dispersion. Numerical differences within optimizer tolerances are expected. The asymptotic test and parameter bounds are retained.
+- Source installation now requires Rcpp and a C++17 compiler. The R function signatures and bounded differential scheduler are unchanged.
 - Replace offset expansion with cumulative-count endpoint windows, one sample/chromosome at a time. Output batches commit with durable recovery state; interrupted runs can resume within chromosomes. Add `get_mod_window_status()`.
 - Use corrected zero-origin, 0-based half-open windows; include position zero in positional/regional summaries. Existing analyses require explicit recomputation from calls; see `review/scalability/MIGRATION.md`.
 - Accept reusable position-count input for windows. `batch_size` now bounds output windows per SQL batch. Previous window outputs are preserved when replaced.

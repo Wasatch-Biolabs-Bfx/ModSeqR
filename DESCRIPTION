@@ -30,11 +30,14 @@ Imports:
     withr,
     fs,
     MASS,
+    Rcpp,
     parallel,
     progress,
     tidyr,
     utils,
     readr
+LinkingTo: Rcpp
+SystemRequirements: C++17
 Suggests:
     knitr,
     rmarkdown,

@@ -1,5 +1,7 @@
 # Scalability foundation: development migration notes
 
+The subsequent [statistical optimization](NUMERICS.md) replaces logistic model fitting with a direct calculation and compiles beta-binomial batches. Source installation now needs Rcpp and a C++17 compiler. Beta-binomial output gains fit-status and convergence columns; failed fits have missing p-values, and constant loci have p=1 with undefined dispersion. Numerical differences from the old optimizer are possible. Use separate named outputs when comparing versions.
+
 This branch is development version **2.0.0.9000**. It implements the first execution changes from the scalability plan. It is not a production-qualified 100-vs-100 release.
 
 ## Preserve an existing analysis

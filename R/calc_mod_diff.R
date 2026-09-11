@@ -75,6 +75,15 @@
 #' the connection memory limit. R buffers and worker overhead are additional
 #' memory consumers. This method does not yet resume interrupted tests.
 #'
+#' The log_reg method computes the binomial likelihood-ratio test directly from
+#' grouped counts for an intercept-plus-group model, without iterative GLM fits.
+#' It does not support covariates or model biological overdispersion.
+#' The beta_bin method fits complete locus batches in C++ using analytical
+#' derivatives and R's L-BFGS-B optimizer. Its fit_status is ok, boundary, constant,
+#' invalid_counts, missing_group, nonconverged or non_nested. Failed fits have
+#' missing p-values; constant loci have p=1 and undefined dispersion.
+#' Bounds remain mu in [1e-12, 1-1e-12] and phi in [1e-6, 1-1e-6].
+#'
 #' BH correction is performed globally, after the batches have been combined.
 #'
 #' @return Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
@@ -831,69 +840,61 @@ calc_mod_diff <- function(mod_db,
 }
 
 
-.calc_diff_logreg <- function(in_dat, group_vars)
-{
-  dat <- in_dat |>
-    dplyr::select(dplyr::any_of(c(group_vars, "sample_name", "exp_group",
-                                  "num_calls", "mod_counts"))) |>
-    dplyr::collect()
-
-  if (nrow(dat) == 0) return(data.frame())
-
-  dat |>
-    dplyr::group_by(dplyr::across(dplyr::all_of(group_vars))) |>
-    dplyr::summarise(
-      num_samples_case    = sum(exp_group == "case"),
-      num_samples_control = sum(exp_group == "control"),
-
-      num_calls_case    = sum(num_calls[exp_group == "case"],    na.rm = TRUE),
-      num_calls_control = sum(num_calls[exp_group == "control"], na.rm = TRUE),
-
-      mod_counts_case    = sum(mod_counts[exp_group == "case"],   na.rm = TRUE),
-      mod_counts_control = sum(mod_counts[exp_group == "control"], na.rm = TRUE),
-
-      mod_frac_case = mean(mod_counts[exp_group == "case"] /
-                             pmax(num_calls[exp_group == "case"], 1), na.rm = TRUE),
-      mod_frac_control = mean(mod_counts[exp_group == "control"] /
-                                pmax(num_calls[exp_group == "control"], 1), na.rm = TRUE),
-
-      meth_diff = mean(mod_counts[exp_group == "case"] /
-                         pmax(num_calls[exp_group == "case"], 1), na.rm = TRUE) -
-                  mean(mod_counts[exp_group == "control"] /
-                         pmax(num_calls[exp_group == "control"], 1), na.rm = TRUE),
-
-      p_val = .logreg(mod_counts / pmax(num_calls, 1), num_calls, exp_group),
-
-      .groups = "drop"
-    )
+# SQL reduces complete sample/locus batches to one row per locus. The fitted
+# probabilities for this intercept + group model are the pooled fractions.
+.calc_diff_logreg <- function(in_dat, group_vars) {
+  con <- dbplyr::remote_con(in_dat)
+  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  src <- as.character(dbplyr::sql_render(in_dat))
+  dat <- DBI::dbGetQuery(con, sprintf("SELECT %s,
+    COUNT(*) FILTER (WHERE exp_group = 'case') AS num_samples_case,
+    COUNT(*) FILTER (WHERE exp_group = 'control') AS num_samples_control,
+    COALESCE(SUM(num_calls) FILTER (WHERE exp_group = 'case'), 0)::DOUBLE AS num_calls_case,
+    COALESCE(SUM(num_calls) FILTER (WHERE exp_group = 'control'), 0)::DOUBLE AS num_calls_control,
+    COALESCE(SUM(mod_counts) FILTER (WHERE exp_group = 'case'), 0)::DOUBLE AS mod_counts_case,
+    COALESCE(SUM(mod_counts) FILTER (WHERE exp_group = 'control'), 0)::DOUBLE AS mod_counts_control,
+    AVG(mod_counts / GREATEST(num_calls, 1)) FILTER (WHERE exp_group = 'case') AS mod_frac_case,
+    AVG(mod_counts / GREATEST(num_calls, 1)) FILTER (WHERE exp_group = 'control') AS mod_frac_control,
+    COUNT(*) FILTER (WHERE num_calls IS NULL OR mod_counts IS NULL OR
+      NOT isfinite(num_calls) OR NOT isfinite(mod_counts) OR num_calls < 0 OR
+      mod_counts < 0 OR mod_counts > num_calls) AS invalid_counts
+    FROM (%s) s GROUP BY %s", paste(qi(group_vars), collapse = ", "), src,
+    paste(qi(group_vars), collapse = ", ")))
+  if (!nrow(dat)) return(data.frame())
+  dat$meth_diff <- dat$mod_frac_case - dat$mod_frac_control
+  dat$p_val <- .binomial_group_lrt(dat$mod_counts_case, dat$num_calls_case,
+                                  dat$mod_counts_control, dat$num_calls_control)
+  dat$p_val[dat$invalid_counts > 0] <- NA_real_
+  dat$invalid_counts <- NULL
+  dat
 }
 
+# Twice the binomial log-likelihood gain for separate group probabilities.
+# log1p preserves small effects; zero-count terms have their limiting value 0.
+.binomial_group_lrt <- function(x1, n1, x0, n0) {
+  p <- rep(NA_real_, length(x1))
+  ok <- is.finite(x1) & is.finite(n1) & is.finite(x0) & is.finite(n0) &
+    n1 > 0 & n0 > 0 & x1 >= 0 & x0 >= 0 & x1 <= n1 & x0 <= n0
+  if (!any(ok)) return(p)
+  x1 <- x1[ok]; n1 <- n1[ok]; x0 <- x0[ok]; n0 <- n0[ok]
+  pooled <- (x1 + x0) / (n1 + n0)
+  term <- function(x, n, expected) {
+    z <- numeric(length(x)); use <- x > 0
+    z[use] <- x[use] * log1p((x[use] / n[use] - expected[use]) / expected[use])
+    z
+  }
+  dev <- 2 * (term(x1, n1, pooled) + term(n1-x1, n1, 1-pooled) +
+                term(x0, n0, pooled) + term(n0-x0, n0, 1-pooled))
+  p[ok] <- stats::pchisq(pmax(dev, 0), df = 1, lower.tail = FALSE)
+  p
+}
 
-# Weighted binomial logistic regression LRT.
-# Fits intercept-only (null) vs intercept + group (alt), returns chi-sq p-value (1 df).
-# mod_frac: per-sample modification fraction
-# cov:      per-sample total read count (used as weights)
-# exp_group: character vector, "case" or "control"
-.logreg <- function(mod_frac, cov, exp_group)
-{
-  ok <- is.finite(mod_frac) & is.finite(cov) & cov > 0
-  if (sum(ok) < 2 || length(unique(exp_group[ok])) < 2) return(NA_real_)
-
-  mf  <- mod_frac[ok]
-  w   <- cov[ok]
-  grp <- as.integer(exp_group[ok] == "case")
-
-  fit_null <- tryCatch(
-    glm.fit(matrix(1, nrow = length(mf), ncol = 1), mf, weights = w, family = stats::binomial()),
-    error = function(e) NULL
-  )
-  fit_alt <- tryCatch(
-    glm.fit(cbind(1, grp), mf, weights = w, family = stats::binomial()),
-    error = function(e) NULL
-  )
-
-  if (is.null(fit_null) || is.null(fit_alt)) return(NA_real_)
-
-  lrt_stat <- max(fit_null$deviance - fit_alt$deviance, 0)
-  pchisq(lrt_stat, df = 1, lower.tail = FALSE)
+# Retained internal scalar entry point for reference checks and callers.
+.logreg <- function(mod_frac, cov, exp_group) {
+  ok <- is.finite(mod_frac) & is.finite(cov) & cov > 0 & !is.na(exp_group)
+  if (any(mod_frac[ok] < 0 | mod_frac[ok] > 1)) return(NA_real_)
+  take <- ok & exp_group == "case"
+  other <- ok & exp_group == "control"
+  .binomial_group_lrt(sum(mod_frac[take] * cov[take]), sum(cov[take]),
+                      sum(mod_frac[other] * cov[other]), sum(cov[other]))
 }

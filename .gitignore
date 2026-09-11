@@ -1,0 +1,5 @@
+# Native package build products
+src/*.o
+src/*.so
+src/*.dll
+src/*.dylib
