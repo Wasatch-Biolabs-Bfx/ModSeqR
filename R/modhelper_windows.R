@@ -1,8 +1,9 @@
 # SQL-only counts and persistent recovery metadata for window analysis.
 .window_num <- function(x) format(as.numeric(x), scientific = FALSE, trim = TRUE, digits = 16)
 .window_integer <- function(x, name, maximum = 1e12) {
-  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x < 1 || x != floor(x) || x > maximum)
+  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x < 1 || x != floor(x) || x > maximum) {
     stop(name, " must be an integer between 1 and ", maximum, ".")
+  }
   as.numeric(x)
 }
 .window_signature <- function(x) paste(as.character(serialize(x, NULL, version = 2)), collapse = "")
@@ -13,39 +14,31 @@
     stage_schema VARCHAR, result_table VARCHAR, previous_table VARCHAR, error VARCHAR,
     coordinate_system VARCHAR DEFAULT '0-based-half-open;origin=0',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
-  DBI::dbExecute(con,"ALTER TABLE _modseqr_window_runs ADD COLUMN IF NOT EXISTS result_signature VARCHAR")
+  DBI::dbExecute(con, "ALTER TABLE _modseqr_window_runs ADD COLUMN IF NOT EXISTS result_signature VARCHAR")
   invisible(NULL)
 }
 
 .window_prepare_partition <- function(con, stage, src, part, raw, cnt, width, step, batch_size) {
-  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
-  qs <- function(x) as.character(DBI::dbQuoteString(con, as.character(x)))
-  cols <- paste0(cnt$labels_all, "_counts")
-  metrics <- c("num_sites", "num_calls", cols)
-  aggregate <- if (raw) paste("COUNT(*) AS num_calls,", cnt$select_counts_pos) else
-    paste(paste0("SUM(", qi(c("num_calls", cols)), ") AS ", qi(c("num_calls", cols))), collapse = ", ")
-  sums <- paste(paste0("SUM(", qi(metrics), ") OVER (ORDER BY start ROWS UNBOUNDED PRECEDING) AS ", qi(metrics)), collapse = ", ")
+  qi <- function(x) .mod_qi(con, x)
+  qs <- function(x) .mod_qs(con, x)
+  # Only an occupied-block directory is global. Cumulative counts are local to
+  # each output batch, so no full-chromosome prefix sort is needed.
   DBI::dbWithTransaction(con, {
-    DBI::dbExecute(con, sprintf("CREATE TABLE %s.prefix AS WITH positions AS (
-      SELECT CAST(start AS BIGINT) AS start, 1::BIGINT AS num_sites, %s FROM (%s) s
-      WHERE sample_name = %s AND chrom = %s GROUP BY start)
-      SELECT start, %s FROM positions ORDER BY start", stage, aggregate, src,
-      qs(part$sample_name), qs(part$chrom), sums))
-    # Merge occupied window-index intervals first; never enumerate an empty
-    # genomic gap and never cross join each position with every offset.
-    DBI::dbExecute(con, sprintf("CREATE TABLE %s.jobs AS
-      WITH intervals AS (
-        SELECT DISTINCT GREATEST(0, (start - %s + %s) // %s) AS lo, start // %s AS hi FROM %s.prefix),
-      previous AS (
-        SELECT *, MAX(hi) OVER (ORDER BY lo, hi ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev
-        FROM intervals WHERE lo <= hi),
-      marked AS (SELECT *, CASE WHEN prev IS NULL OR lo > prev + 1 THEN 1 ELSE 0 END AS flag FROM previous),
-      grouped AS (SELECT *, SUM(flag) OVER (ORDER BY lo, hi ROWS UNBOUNDED PRECEDING) AS grp FROM marked),
-      spans AS (SELECT MIN(lo) AS lo, MAX(hi) AS hi FROM grouped GROUP BY grp)
-      SELECT r.i AS lo, LEAST(r.i + %s - 1, spans.hi) AS hi, FALSE AS done
-      FROM spans, LATERAL range(spans.lo, spans.hi + 1, %s) r(i)",
-      stage, width, step, step, step, stage, .window_num(batch_size), .window_num(batch_size)))
-    DBI::dbExecute(con, sprintf("UPDATE %s.partitions SET prepared = TRUE WHERE id = %s", stage, .window_num(part$id)))
+    DBI::dbExecute(con, sprintf(
+      "CREATE OR REPLACE VIEW %s.source AS SELECT * FROM (%s) s WHERE sample_name=%s AND chrom=%s",
+      stage, src, qs(part$sample_name), qs(part$chrom)
+    ))
+    DBI::dbWriteTable(con, DBI::Id(schema = gsub('"', "", stage), table = "specs"), data.frame(counts = cnt$select_counts_pos), overwrite = TRUE)
+    DBI::dbExecute(con, sprintf(
+      "CREATE TABLE %s.jobs AS WITH spans AS (
+      SELECT DISTINCT GREATEST(0,(start::BIGINT-%s+%s)//%s)//%s AS lo,
+        (start::BIGINT//%s)//%s AS hi FROM %s.source),
+      limits AS (SELECT MAX(start::BIGINT)//%s AS last FROM %s.source)
+      SELECT DISTINCT i*%s AS lo,LEAST((i+1)*%s-1,limits.last) AS hi,FALSE AS done
+      FROM spans,LATERAL range(lo,hi+1) r(i),limits",
+      stage, width, step, step, batch_size, step, batch_size, stage, step, stage, batch_size, batch_size
+    ))
+    DBI::dbExecute(con, sprintf("UPDATE %s.partitions SET prepared=TRUE WHERE id=%s", stage, .window_num(part$id)))
   })
 }
 
@@ -56,9 +49,18 @@
   upper <- job$hi * step + width
   diff <- paste(paste0("COALESCE(b.", qi(metrics), ",0) - COALESCE(a.", qi(metrics), ",0) AS ", qi(metrics)), collapse = ", ")
   fractions <- paste(paste0(qi(paste0(labels, "_counts")), " * 1.0 / num_calls AS ", qi(paste0(labels, "_frac"))), collapse = ", ")
-  # Carry one prefix row before the owned range so endpoint subtraction remains
-  # correct across batches. Only a narrow genomic slice feeds the ASOF joins.
-  sql <- sprintf("INSERT INTO %s
+  .mod_resource_guard()
+  raw <- "call_code" %in% DBI::dbListFields(con, DBI::Id(schema = gsub('"', "", stage), table = "source"))
+  count_cols <- paste0(labels, "_counts")
+  # The source view contains only this sample/chromosome; selected-code counts
+  # are prepared by the caller for raw input and cached counts otherwise.
+  aggregate <- if (raw) paste("COUNT(*) AS num_calls,", DBI::dbReadTable(con, DBI::Id(schema = gsub('"', "", stage), table = "specs"))$counts) else paste(paste0("SUM(", qi(c("num_calls", count_cols)), ") AS ", qi(c("num_calls", count_cols))), collapse = ",")
+  sums <- paste(paste0("SUM(", qi(metrics), ") OVER (ORDER BY start ROWS UNBOUNDED PRECEDING) AS ", qi(metrics)), collapse = ",")
+  DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s.prefix AS WITH positions AS (
+    SELECT start,1::BIGINT AS num_sites,%s FROM %s.source WHERE start >= %s AND start < %s GROUP BY start)
+    SELECT start,%s FROM positions ORDER BY start", stage, aggregate, stage, .window_num(lower), .window_num(upper), sums))
+  sql <- sprintf(
+    "INSERT INTO %s
     WITH p AS MATERIALIZED (
       (SELECT * FROM %s.prefix WHERE start < %s ORDER BY start DESC LIMIT 1)
       UNION ALL SELECT * FROM %s.prefix WHERE start >= %s AND start < %s),
@@ -70,7 +72,8 @@
     FROM counts WHERE num_calls >= %s",
     result, stage, .window_num(lower), stage, .window_num(lower), .window_num(upper),
     .window_num(step), .window_num(step), .window_num(width), .window_num(job$lo), .window_num(job$hi + 1),
-    diff, qs(part$sample_name), qs(part$chrom), paste(qi(metrics), collapse = ", "), fractions, .window_num(minimum))
+    diff, qs(part$sample_name), qs(part$chrom), paste(qi(metrics), collapse = ", "), fractions, .window_num(minimum)
+  )
   DBI::dbExecute(con, sql)
   invisible(NULL)
 }
@@ -88,9 +91,13 @@
 get_mod_window_status <- function(mod_db, output_table = NULL) {
   mod_db <- .modhelper_connectDB(mod_db)
   con <- .get_con(mod_db)
-  if (!DBI::dbExistsTable(con, "_modseqr_window_runs")) return(data.frame())
+  if (!DBI::dbExistsTable(con, "_modseqr_window_runs")) {
+    return(data.frame())
+  }
   where <- if (is.null(output_table)) "" else paste("WHERE output_table =", DBI::dbQuoteString(con, output_table))
-  DBI::dbGetQuery(con, paste("SELECT run_id, input_table, output_table, status, result_table,
+  DBI::dbGetQuery(con, paste(
+    "SELECT run_id, input_table, output_table, status, result_table,
     previous_table, stage_schema, coordinate_system, created_at, error FROM _modseqr_window_runs",
-    where, "ORDER BY created_at, run_id"))
+    where, "ORDER BY created_at, run_id"
+  ))
 }

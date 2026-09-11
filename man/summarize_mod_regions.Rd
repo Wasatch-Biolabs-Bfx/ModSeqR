@@ -33,7 +33,7 @@ the selected modification count columns. Overlapping windows are not position in
 
 \item{output_table}{Destination table name (default \code{"regions"}).}
 
-\item{region_file}{BED/TSV/CSV path with columns \code{chrom}, \code{start}, \code{end}
+\item{region_file}{Database annotation table name or BED/TSV/CSV/Parquet path with columns \code{chrom}, \code{start}, \code{end}
 and optional \code{region_name}. If missing, \code{region_name} is synthesized as
 \code{"chrom_start_end"}.}
 
@@ -56,9 +56,7 @@ all samples present in \code{input_table} are processed.}
 \item{min_num_calls}{Minimum total calls required at the \emph{region} level to be written
 (default \code{1}). Regions below this threshold are skipped.}
 
-\item{batch_size}{Ignored. Kept for backward compatibility. The function now
-processes one chromosome at a time (positions and annotation), issuing a
-\code{CHECKPOINT} after each sample, so manual batching is unnecessary.}
+\item{batch_size}{Genomic span of annotation-start blocks; NULL uses configure_mod_resources(). Long annotations may span additional bases.}
 
 \item{overwrite}{Permit atomic replacement of an existing output after success.
 Previous data are retained under a versioned name. FALSE rejects replacement.}
@@ -91,16 +89,11 @@ number of unique positions where modification could occur (rows), total calls, p
 fractions.
 }
 \details{
-The function:
-\enumerate{
-  \item Reads \code{region_file} (CSV/TSV/BED) and normalizes columns. If \code{region_name}
-        is absent, it is synthesized. Basic chromosome-prefix harmonization is performed when
-        DB positions and annotation disagree on presence of a \code{"chr"} prefix.
-  \item For each sample, iterates chromosome by chromosome: aggregates positions into a
-        persistent staging table (not a temporary table, so DuckDB can page it to disk),
-        then immediately joins to the annotation for that chromosome and inserts results
-        into a recovery table. Results replace the public output only after success.
-}
+Annotations are read in SQL and normalized to half-open intervals. Exact duplicate
+regions are removed. Basic chromosome-prefix harmonization is preserved.
+Each sample and annotation-start block commits independently. Position caches are
+reused across windows and annotations, including unchanged samples after cohort additions.
+Counts are recomputed from inside-region positions, never summed from overlapping windows.
 }
 \section{How modification codes work}{
 
@@ -137,10 +130,10 @@ summarize_mod_regions(
 
 # Novel 'a' code and m+h combination, annotation-preserving right join
 summarize_mod_regions(
-  mod_db      = "my_db.mod.db",
+  mod_db = "my_db.mod.db",
   region_file = "islands_hg38.csv",
-  mod_code    = c("a","m + h"),
-  join        = "right",
+  mod_code = c("a", "m + h"),
+  join = "right",
   min_num_calls = 10
 )
 }

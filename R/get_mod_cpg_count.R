@@ -14,7 +14,7 @@
 #'   returned \emph{invisibly}. If \code{table_name} does not exist, returns
 #'   \code{NULL} invisibly after printing a message. The function also prints a
 #'   formatted summary to the console as a side effect.
-#'   
+#'
 #' @section Errors:
 #' If \code{mod_db} is a character path and the file does not exist, an error is
 #' thrown with \code{stop()} before attempting any connection.
@@ -27,7 +27,7 @@
 #'
 #' # Using a pre-opened handle (package-internal)
 #' dbh <- .modhelper_connectDB("/path/to/my.mod.db")
-#' get_mod_cpg_count(dbh)              # prints summary, returns value invisibly
+#' get_mod_cpg_count(dbh) # prints summary, returns value invisibly
 #' }
 #'
 #' @importFrom DBI dbListTables dbGetQuery
@@ -39,33 +39,36 @@ get_mod_cpg_count <- function(mod_db, table_name = "calls") {
       stop(paste("The database file", mod_db, "does not exist."))
     }
   }
-  
+
   # Open DB connection
   mod_db <- .modhelper_connectDB(mod_db)
-  
+
   # Check if table exists
   tables <- DBI::dbListTables(.get_con(mod_db))
-  
+
   if (!(table_name %in% tables)) {
     cat("Table '", table_name, "' does not exist in the database.\n", sep = "")
     return(invisible(NULL))
   }
-  
+
+  if (identical(table_name, "calls")) .mod_assert_sources(.get_con(mod_db))
   # Query unique CpG (based on chromosome + start + end positions)
   query <- paste0(
     "SELECT COUNT(*) AS unique_cpgs FROM (",
-    "SELECT DISTINCT chrom, start, \"end\" FROM ", table_name,
+    "SELECT DISTINCT chrom, start, \"end\" FROM ", .mod_qi(.get_con(mod_db), table_name),
     ")"
   )
-  
+
   result <- DBI::dbGetQuery(.get_con(mod_db), query)
-  
+
   # Close DB connection
-  
-  cat("=================================================\n",
-      "          Unique CpG Count in Calls Table        \n",
-      "=================================================\n")
+
+  cat(
+    "=================================================\n",
+    "          Unique CpG Count in Calls Table        \n",
+    "=================================================\n"
+  )
   cat("Unique CpG sites (by chromosome+start+end):", result$unique_cpgs, "\n")
-  
+
   invisible(result$unique_cpgs)
 }

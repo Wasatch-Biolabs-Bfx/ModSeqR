@@ -10,7 +10,12 @@ It also includes [external CH3 storage, reusable summaries, statistical recovery
 and bounded QC](review/scalability/STORAGE_RECOVERY_QC.md). New databases default
 to external storage; keep their source CH3 files available.
 Read the [migration notes](review/scalability/MIGRATION.md) before reusing an
-existing analysis. Whole-genome cohort capacity qualification is still pending.
+existing analysis. The [six-area scalability guide](review/scalability/SIX_AREA_IMPLEMENTATION.md)
+explains shared resource controls, portable projects, per-sample caches, adaptive
+region discovery, inside-region fragment voting, covariate/subject models,
+empirical Bayes and exact all-locus QC. Collection now defaults to 100,000 rows;
+use lazy access or iteration for full results. Whole-genome cohort qualification
+still requires real data.
 
 **Publication:** If you use ModSeqR in your research, please cite our paper in *BMC Genomics*:  
 [ModSeqR: An R package for managing direct whole methylome sequencing data](https://link.springer.com/article/10.1186/s12864-026-12655-5)

@@ -21,24 +21,25 @@
   if (identical(input_table, "calls") && DBI::dbExistsTable(con, "_modseqr_sources")) {
     .mod_assert_sources(con)
     settings <- DBI::dbReadTable(con, "_modseqr_source_settings")
-    if (settings$storage == "external") {
+    if (settings$storage == "external" && .mod_canonical_sources(con)) {
       return(.window_signature(list(
-        DBI::dbGetQuery(con, "SELECT sample_name, checksum FROM _modseqr_sources ORDER BY sample_name,checksum"), settings
+        DBI::dbGetQuery(con, "SELECT sample_name, checksum FROM _modseqr_sources ORDER BY sample_name,checksum"), settings[c("storage", "projection", "filter_sql")]
       )))
     }
   }
   .mod_fingerprint(con, paste("SELECT * FROM", .mod_qi(con, input_table)))
 }
 .mod_start_run <- function(mod_db, kind, input_table, output_table, parameters,
-                           resume = TRUE, reuse = FALSE, overwrite = TRUE, signature = NULL) {
+                           resume = TRUE, reuse = FALSE, overwrite = TRUE, signature = NULL, allow_inplace = FALSE) {
   for (flag in c("resume", "reuse", "overwrite")) {
     value <- get(flag)
     if (!is.logical(value) || length(value) != 1 || is.na(value)) stop(flag, " must be TRUE or FALSE.")
   }
+  .mod_resource_guard()
   con <- .get_con(mod_db)
   .mod_catalog(con)
   if (!is.character(output_table) || length(output_table) != 1 || is.na(output_table) ||
-    !nzchar(output_table) || startsWith(output_table, "_modseqr_") || input_table == output_table) {
+    !nzchar(output_table) || startsWith(output_table, "_modseqr_") || (!allow_inplace && input_table == output_table)) {
     stop("Choose distinct, non-reserved input/output names.")
   }
   if (is.null(signature)) signature <- .mod_input_signature(con, input_table)
@@ -48,10 +49,11 @@
     .mod_qs(con, output_table), " ORDER BY created_at DESC"
   ))
   pending <- old[old$status %in% c("running", "failed"), , drop = FALSE]
-  complete <- old[old$status == "complete", , drop = FALSE]
+  complete <- old[old$status %in% c("complete", "stale"), , drop = FALSE]
   if (reuse && !(resume && nrow(pending)) && nrow(complete) && DBI::dbExistsTable(con, output_table)) {
     same <- complete$signature[1] == signature && complete$parameters[1] == parameters && complete$kind[1] == kind && complete$input_table[1] == input_table
     if (same && complete$result_signature[1] == .mod_input_signature(con, output_table)) {
+      DBI::dbExecute(con, paste0("UPDATE _modseqr_runs SET status='complete' WHERE run_id=", .mod_qs(con, complete$run_id[1])))
       complete$reused <- TRUE
       return(complete[1, , drop = FALSE])
     }
@@ -63,9 +65,11 @@
       stop("Cannot resume: input contents or parameters changed. Choose another output or resume=FALSE.")
     }
     # Copied/moved databases must not publish into or delete the original's workspace.
-    run$work_dir <- file.path(paste0(normalizePath(mod_db$db_file,mustWork=FALSE),".jobs"),run$run_id)
-    DBI::dbExecute(con,paste0("UPDATE _modseqr_runs SET status='running',work_dir=",
-      .mod_qs(con,run$work_dir)," WHERE run_id=",.mod_qs(con,run$run_id)))
+    run$work_dir <- file.path(paste0(normalizePath(mod_db$db_file, mustWork = FALSE), ".jobs"), run$run_id)
+    DBI::dbExecute(con, paste0(
+      "UPDATE _modseqr_runs SET status='running',work_dir=",
+      .mod_qs(con, run$work_dir), " WHERE run_id=", .mod_qs(con, run$run_id)
+    ))
   } else {
     id <- basename(tempfile("r"))
     run <- data.frame(
@@ -117,7 +121,8 @@
     backup <- NA_character_
     if (DBI::dbExistsTable(con, run$output_table)) {
       backup <- paste0("_modseqr_previous_", run$run_id)
-      DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", .mod_qi(con, run$output_table), .mod_qi(con, backup)))
+      relation <- if (DBI::dbGetQuery(con, paste0("SELECT COUNT(*) n FROM duckdb_views() WHERE view_name=", .mod_qs(con, run$output_table), " AND schema_name='main'"))$n > 0) "VIEW" else "TABLE"
+      DBI::dbExecute(con, sprintf("ALTER %s %s RENAME TO %s", relation, .mod_qi(con, run$output_table), .mod_qi(con, backup)))
       DBI::dbExecute(con, paste0(
         "UPDATE _modseqr_runs SET status='superseded', result_table=", .mod_qs(con, backup),
         " WHERE output_table=", .mod_qs(con, run$output_table), " AND status IN ('complete','stale')"
@@ -163,6 +168,12 @@ get_mod_run_status <- function(mod_db) {
     todo <- todo[-1]
     if (name %in% seen) next
     seen <- c(seen, name)
+    extra <- character()
+    if (DBI::dbExistsTable(con, "_modseqr_dependencies")) {
+      affected <- DBI::dbGetQuery(con, paste0("SELECT r.run_id,r.output_table FROM _modseqr_runs r JOIN _modseqr_dependencies d USING(run_id) WHERE d.input_table=", .mod_qs(con, name), " AND r.status='complete'"))
+      extra <- affected$output_table
+      if (nrow(affected)) DBI::dbExecute(con, paste0("UPDATE _modseqr_runs SET status='stale' WHERE run_id IN (", paste(.mod_qs(con, affected$run_id), collapse = ","), ")"))
+    }
     kids <- DBI::dbGetQuery(con, paste0("SELECT output_table FROM _modseqr_runs WHERE input_table=", .mod_qs(con, name), " AND status='complete'"))$output_table
     DBI::dbExecute(con, paste0("UPDATE _modseqr_runs SET status='stale' WHERE input_table=", .mod_qs(con, name), " AND status='complete'"))
     if (DBI::dbExistsTable(con, "_modseqr_window_runs")) {
@@ -170,6 +181,7 @@ get_mod_run_status <- function(mod_db) {
       DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status='stale' WHERE input_table=", .mod_qs(con, name), " AND status='complete'"))
       kids <- c(kids, windows)
     }
-    todo <- c(todo, kids)
+    if (DBI::dbExistsTable(con, "_modseqr_cache_views")) extra <- c(extra, DBI::dbGetQuery(con, paste0("SELECT view_name FROM _modseqr_cache_views WHERE input_table=", .mod_qs(con, name)))$view_name)
+    todo <- c(todo, kids, extra)
   }
 }

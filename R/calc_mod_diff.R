@@ -77,12 +77,15 @@
 #' the connection memory limit. R buffers and worker overhead are additional
 #' memory consumers. Committed locus batches survive interruption. Parallel workers
 #' retain input Parquet and worker databases beside the main database until success.
-#' Restart reconstructs staging for an unfinished chromosome but skips completed fits.
+#' Restart reconstructs staging for unfinished genomic blocks but skips completed fits.
 #' Global correction commits as a separate phase before atomic publication.
 #'
 #' The log_reg method computes the binomial likelihood-ratio test directly from
 #' grouped counts for an intercept-plus-group model, without iterative GLM fits.
-#' It does not support covariates or model biological overdispersion.
+#' With no design metadata it models neither covariates nor biological overdispersion.
+#' Metadata, a non-default design, subjects or calc_type='ebayes' dispatch to
+#' calc_mod_model(), whose covariate models use Wald contrasts and whose empirical-Bayes
+#' mode moderates Gaussian log-odds variances. Both paths use the bounded worker scheduler.
 #' The beta_bin method fits complete locus batches in C++ using analytical
 #' derivatives and R's L-BFGS-B optimizer. Its fit_status is ok, boundary, constant,
 #' invalid_counts, missing_group, nonconverged or non_nested. Failed fits have
@@ -91,6 +94,11 @@
 #'
 #' BH correction is performed globally, after the batches have been combined.
 #'
+#' @param metadata Optional sample metadata for covariate/subject models; see calc_mod_model().
+#' @param design One-sided fixed-effect formula; default ~exp_group.
+#' @param contrast Coefficient name or named numeric contrast for design-aware models.
+#' @param subject Optional metadata column identifying subjects.
+#' @param subject_effect Fixed subject effects or random intercepts.
 #' @return Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
 #'   the output table name and \code{last_result} set to a data frame preview (head) of the result
 #'   table. Retrieve the preview with \code{get_mod_result(mod_db)}; retrieve the full table with
@@ -99,13 +107,15 @@
 #' @examples
 #' \dontrun{
 #' # Specify the path to the database
-#'  mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
+#' mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
 #'
-#'  # Get methylation statistics for the 'positions' input table without plotting
-#'  calc_mod_diff(mod_db = mod_db,
-#'                input_table = "positions",
-#'                cases = c("Blood1_chr21", "Blood2_chr21", "Blood3_chr21"),
-#'                controls = c("Sperm1_chr21", "Sperm2_chr21", "Sperm3_chr21")))
+#' # Get methylation statistics for the 'positions' input table without plotting
+#' calc_mod_diff(
+#'   mod_db = mod_db,
+#'   input_table = "positions",
+#'   cases = c("Blood1_chr21", "Blood2_chr21", "Blood3_chr21"),
+#'   controls = c("Sperm1_chr21", "Sperm2_chr21", "Sperm3_chr21")
+#' )
 #' }
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbExistsTable dbRemoveTable dbExecute dbWriteTable dbGetQuery dbListFields
@@ -133,8 +143,22 @@ calc_mod_diff <- function(mod_db,
                           overwrite = TRUE,
                           call_type = NULL,
                           loci_per_batch = 1000L,
-                          resume = TRUE)
-{
+                          resume = TRUE, metadata = NULL, design = ~exp_group,
+                          contrast = "exp_groupcase", subject = NULL, subject_effect = c("fixed", "random")) {
+  if (!is.null(metadata) || !is.null(subject) || identical(calc_type, "ebayes") || !identical(paste(deparse(design), collapse = ""), "~exp_group")) {
+    method <- calc_type %||% "beta_bin"
+    if (!method %in% c("log_reg", "beta_bin", "ebayes")) stop("Design-aware models support log_reg, beta_bin or ebayes.")
+    if (any(vapply(list(min_sites, min_cov_sample, min_cov_group), Negate(is.null), logical(1)))) stop("Filter coverage before design-aware models with filter_mod_table().")
+    return(calc_mod_model(mod_db, cases, controls, metadata, design, contrast, subject, subject_effect,
+      family = switch(method,
+        log_reg = "binomial",
+        beta_bin = "betabinomial",
+        ebayes = "ebayes"
+      ),
+      input_table = call_type %||% input_table, output_table = output_table %||% paste0("mod_diff_", input_table),
+      mod_type = mod_type, min_samples = min_samples %||% 2, loci_per_batch = loci_per_batch, resume = resume, overwrite = overwrite, n_cores = n_cores %||% 1
+    ))
+  }
   start_time <- Sys.time()
   loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch", 1000000)
 
@@ -150,8 +174,10 @@ calc_mod_diff <- function(mod_db,
 
   # check for input table
   if (!dbExistsTable(.get_con(mod_db), input_table)) {
-    stop(input_table, " table does not exist. Build it with summarize_mod_positions(), ",
-         "summarize_mod_regions(), or summarize_mod_windows().")
+    stop(
+      input_table, " table does not exist. Build it with summarize_mod_positions(), ",
+      "summarize_mod_regions(), or summarize_mod_windows()."
+    )
   }
 
   # Minimum column check
@@ -171,14 +197,18 @@ calc_mod_diff <- function(mod_db,
 
   mod_counts_col <- paste0(mod_type, "_counts")
   if (!mod_counts_col %in% cols) {
-    stop("Requested mod_type '", mod_type, "' not found in ", input_table, ". ",
-         "Available mod types are: ",
-         paste(sort(available_labels), collapse = ", "), ".\n",
-         "Tip: rebuild ", input_table, " with summarize_* and include mod_code = '", mod_type, "'.")
+    stop(
+      "Requested mod_type '", mod_type, "' not found in ", input_table, ". ",
+      "Available mod types are: ",
+      paste(sort(available_labels), collapse = ", "), ".\n",
+      "Tip: rebuild ", input_table, " with summarize_* and include mod_code = '", mod_type, "'."
+    )
   }
   if (!"num_calls" %in% cols) {
-    stop(input_table, " is missing required column 'num_calls'. ",
-         "Recreate it with the latest summarize_* function.")
+    stop(
+      input_table, " is missing required column 'num_calls'. ",
+      "Recreate it with the latest summarize_* function."
+    )
   }
 
   if (is.null(output_table) || !nzchar(output_table)) {
@@ -190,8 +220,9 @@ calc_mod_diff <- function(mod_db,
   if (identical(input_table, mod_diff_table)) stop("input_table and output_table must differ.")
   mod_diff_id <- as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), mod_diff_table))
 
-  if (DBI::dbExistsTable(.get_con(mod_db), mod_diff_table) && !overwrite)
+  if (DBI::dbExistsTable(.get_con(mod_db), mod_diff_table) && !overwrite) {
     stop("Output table '", mod_diff_table, "' already exists. Set overwrite = TRUE or choose a different output_table.")
+  }
   requested_output <- mod_diff_table
 
   in_dat <-
@@ -214,16 +245,22 @@ calc_mod_diff <- function(mod_db,
   # Filter windows with insufficient site coverage
   if (!is.null(min_sites) && min_sites > 0) {
     if (!"num_sites" %in% cols) {
-      warning("min_sites was set but '", input_table,
-              "' has no 'num_sites' column. Filter skipped. ",
-              "num_sites is only available for window/region tables.")
+      warning(
+        "min_sites was set but '", input_table,
+        "' has no 'num_sites' column. Filter skipped. ",
+        "num_sites is only available for window/region tables."
+      )
     } else {
-      n_before <- in_dat |> dplyr::count() |> dplyr::pull(n)
+      n_before <- in_dat |>
+        dplyr::count() |>
+        dplyr::pull(n)
 
       in_dat <- in_dat |>
         dplyr::filter(num_sites >= min_sites)
 
-      n_after <- in_dat |> dplyr::count() |> dplyr::pull(n)
+      n_after <- in_dat |>
+        dplyr::count() |>
+        dplyr::pull(n)
 
       message(
         "Site filter (min_sites = ", min_sites, "): ",
@@ -233,8 +270,10 @@ calc_mod_diff <- function(mod_db,
       )
 
       if (n_after == 0) {
-        stop("All windows were removed by the min_sites filter. ",
-             "Try a lower value (current: ", min_sites, ").")
+        stop(
+          "All windows were removed by the min_sites filter. ",
+          "Try a lower value (current: ", min_sites, ")."
+        )
       }
 
       remaining_samples <- in_dat |>
@@ -245,80 +284,102 @@ calc_mod_diff <- function(mod_db,
       missing_ctrls <- controls[!controls %in% remaining_samples$sample_name]
 
       if (length(missing_cases) > 0) {
-        warning("min_sites filter removed ALL windows for case sample(s): ",
-                paste(missing_cases, collapse = ", "),
-                ". Consider lowering min_sites.")
+        warning(
+          "min_sites filter removed ALL windows for case sample(s): ",
+          paste(missing_cases, collapse = ", "),
+          ". Consider lowering min_sites."
+        )
       }
       if (length(missing_ctrls) > 0) {
-        warning("min_sites filter removed ALL windows for control sample(s): ",
-                paste(missing_ctrls, collapse = ", "),
-                ". Consider lowering min_sites.")
+        warning(
+          "min_sites filter removed ALL windows for control sample(s): ",
+          paste(missing_ctrls, collapse = ", "),
+          ". Consider lowering min_sites."
+        )
       }
     }
   }
   # Filter individual sample-windows with insufficient per-site coverage
   if (!is.null(min_cov_sample) && min_cov_sample > 0) {
     if (!"num_sites" %in% cols) {
-      warning("min_cov_sample was set but '", input_table,
-              "' has no 'num_sites' column. Filter skipped.")
+      warning(
+        "min_cov_sample was set but '", input_table,
+        "' has no 'num_sites' column. Filter skipped."
+      )
     } else {
-      n_before <- in_dat |> dplyr::count() |> dplyr::pull(n)
-      
+      n_before <- in_dat |>
+        dplyr::count() |>
+        dplyr::pull(n)
+
       in_dat <- in_dat |>
         dplyr::filter(num_sites > 0) |>
         dplyr::mutate(cov_per_site = num_calls / num_sites) |>
         dplyr::filter(cov_per_site >= min_cov_sample)
-      
-      n_after <- in_dat |> dplyr::count() |> dplyr::pull(n)
-      
+
+      n_after <- in_dat |>
+        dplyr::count() |>
+        dplyr::pull(n)
+
       message(
         "Sample coverage filter (min_cov_sample = ", min_cov_sample, "): ",
         format(n_after, big.mark = ","), " of ",
         format(n_before, big.mark = ","), " sample-windows passed ",
         "(dropped ", format(n_before - n_after, big.mark = ","), ")."
       )
-      
+
       if (n_after == 0) {
-        stop("All windows were removed by the min_cov_sample filter. ",
-             "Try a lower value (current: ", min_cov_sample, ").")
+        stop(
+          "All windows were removed by the min_cov_sample filter. ",
+          "Try a lower value (current: ", min_cov_sample, ")."
+        )
       }
-      
+
       remaining_samples <- in_dat |>
         dplyr::distinct(sample_name, exp_group) |>
         dplyr::collect()
-      
+
       missing_cases <- cases[!cases %in% remaining_samples$sample_name]
       missing_ctrls <- controls[!controls %in% remaining_samples$sample_name]
-      
+
       if (length(missing_cases) > 0) {
-        warning("min_cov_sample filter removed ALL windows for case sample(s): ",
-                paste(missing_cases, collapse = ", "),
-                ". Consider lowering min_cov_sample.")
+        warning(
+          "min_cov_sample filter removed ALL windows for case sample(s): ",
+          paste(missing_cases, collapse = ", "),
+          ". Consider lowering min_cov_sample."
+        )
       }
       if (length(missing_ctrls) > 0) {
-        warning("min_cov_sample filter removed ALL windows for control sample(s): ",
-                paste(missing_ctrls, collapse = ", "),
-                ". Consider lowering min_cov_sample.")
+        warning(
+          "min_cov_sample filter removed ALL windows for control sample(s): ",
+          paste(missing_ctrls, collapse = ", "),
+          ". Consider lowering min_cov_sample."
+        )
       }
     }
   }
-  
+
   # Filter entire windows with insufficient POOLED per-group coverage
   if (!is.null(min_cov_group) && min_cov_group > 0) {
     if (!"num_sites" %in% cols) {
-      warning("min_cov_group was set but '", input_table,
-              "' has no 'num_sites' column. Filter skipped.")
+      warning(
+        "min_cov_group was set but '", input_table,
+        "' has no 'num_sites' column. Filter skipped."
+      )
     } else {
       # Genomic-unit key columns present in this table (region_name and/or chrom/start/end)
       window_key <- intersect(colnames(in_dat), c("region_name", "chrom", "start", "end"))
-      
+
       if (length(window_key) == 0) {
-        warning("min_cov_group was set but no window/region key columns ",
-                "(region_name / chrom+start+end) were found in '", call_type,
-                "'. Filter skipped.")
+        warning(
+          "min_cov_group was set but no window/region key columns ",
+          "(region_name / chrom+start+end) were found in '", call_type,
+          "'. Filter skipped."
+        )
       } else {
-        n_before <- in_dat |> dplyr::count() |> dplyr::pull(n)
-        
+        n_before <- in_dat |>
+          dplyr::count() |>
+          dplyr::pull(n)
+
         # Pool coverage across all samples within each group, per window
         group_cov <- in_dat |>
           dplyr::filter(num_sites > 0) |>
@@ -328,46 +389,54 @@ calc_mod_diff <- function(mod_db,
             num_sites_grp = sum(num_sites, na.rm = TRUE)
           ) |>
           dplyr::mutate(cov_per_site_grp = num_calls_grp / num_sites_grp)
-        
+
         # Windows where EITHER group's pooled coverage misses the bar
         failing_windows <- group_cov |>
           dplyr::filter(cov_per_site_grp < min_cov_group) |>
           dplyr::distinct(dplyr::across(dplyr::all_of(window_key)))
-        
+
         # Drop those windows entirely (all samples, both groups)
         in_dat <- in_dat |>
           dplyr::anti_join(failing_windows, by = window_key)
-        
-        n_after <- in_dat |> dplyr::count() |> dplyr::pull(n)
-        
+
+        n_after <- in_dat |>
+          dplyr::count() |>
+          dplyr::pull(n)
+
         message(
           "Group coverage filter (min_cov_group = ", min_cov_group, "): ",
           format(n_after, big.mark = ","), " of ",
           format(n_before, big.mark = ","), " sample-windows passed ",
           "(dropped ", format(n_before - n_after, big.mark = ","), ")."
         )
-        
+
         if (n_after == 0) {
-          stop("All windows were removed by the min_cov_group filter. ",
-               "Try a lower value (current: ", min_cov_group, ").")
+          stop(
+            "All windows were removed by the min_cov_group filter. ",
+            "Try a lower value (current: ", min_cov_group, ")."
+          )
         }
-        
+
         remaining_samples <- in_dat |>
           dplyr::distinct(sample_name, exp_group) |>
           dplyr::collect()
-        
+
         missing_cases <- cases[!cases %in% remaining_samples$sample_name]
         missing_ctrls <- controls[!controls %in% remaining_samples$sample_name]
-        
+
         if (length(missing_cases) > 0) {
-          warning("min_cov_group filter removed ALL windows for case sample(s): ",
-                  paste(missing_cases, collapse = ", "),
-                  ". Consider lowering min_cov_group.")
+          warning(
+            "min_cov_group filter removed ALL windows for case sample(s): ",
+            paste(missing_cases, collapse = ", "),
+            ". Consider lowering min_cov_group."
+          )
         }
         if (length(missing_ctrls) > 0) {
-          warning("min_cov_group filter removed ALL windows for control sample(s): ",
-                  paste(missing_ctrls, collapse = ", "),
-                  ". Consider lowering min_cov_group.")
+          warning(
+            "min_cov_group filter removed ALL windows for control sample(s): ",
+            paste(missing_ctrls, collapse = ", "),
+            ". Consider lowering min_cov_group."
+          )
         }
       }
     }
@@ -386,13 +455,13 @@ calc_mod_diff <- function(mod_db,
 
   # Auto-select calc_type if not provided --------------------------------------
   if (is.null(calc_type)) {
-    n_case    <- length(cases)
+    n_case <- length(cases)
     n_control <- length(controls)
 
     if (min(n_case, n_control) >= 5) {
       calc_type <- "wilcox"
-    # } else if (min(n_case, n_control) >= 2) {
-    #   calc_type <- "beta_bin"
+      # } else if (min(n_case, n_control) >= 2) {
+      #   calc_type <- "beta_bin"
     } else {
       calc_type <- "fast_fisher"
     }
@@ -407,111 +476,92 @@ calc_mod_diff <- function(mod_db,
 
   con <- .get_con(mod_db)
 
-  run <- .mod_start_run(mod_db,"differential",input_table,requested_output,
-    list(calc_type=calc_type,mod_type=mod_type,min_samples=min_samples,loci_per_batch=loci_per_batch,
-      min_sites=min_sites,min_cov_sample=min_cov_sample,min_cov_group=min_cov_group,
-      cases=sort(cases),controls=sort(controls),execution=if(!is.null(n_cores) && n_cores>1 && !calc_type %in% c("wilcox","welch_t","prop_z","quasi_bin")) "parallel" else "serial"),
-    resume=resume,overwrite=overwrite,
-    signature=.mod_fingerprint(con,as.character(dbplyr::sql_render(in_dat))))
-  on.exit(.mod_fail_run(con,run),add=TRUE)
-  mod_diff_table <- run$result_table
-  mod_diff_id <- .mod_qi(con,mod_diff_table)
-  if (run$phase == "compute") {
-  # Fully-in-DuckDB closed-form tests render straight into the table: they are
-  # aggregation-based (GROUP BY locus, no global sort) and need no R round-trip.
-  indb_lazy <- list(
-    welch_t   = .calc_diff_welch_t,
-    prop_z    = .calc_diff_prop_z,
-    quasi_bin = .calc_diff_quasi_bin
+  run <- .mod_start_run(mod_db, "differential", input_table, requested_output,
+    list(
+      block_bp = .mod_block_bp(), buffer_rows = .mod_buffer_rows(), calc_type = calc_type, mod_type = mod_type, min_samples = min_samples, loci_per_batch = loci_per_batch,
+      min_sites = min_sites, min_cov_sample = min_cov_sample, min_cov_group = min_cov_group,
+      cases = sort(cases), controls = sort(controls), execution = if (!is.null(n_cores) && n_cores > 1 && !calc_type %in% c("wilcox", "welch_t", "prop_z", "quasi_bin")) "parallel" else "serial"
+    ),
+    resume = resume, overwrite = overwrite,
+    signature = .mod_fingerprint(con, as.character(dbplyr::sql_render(in_dat)))
   )
+  on.exit(.mod_fail_run(con, run), add = TRUE)
+  mod_diff_table <- run$result_table
+  mod_diff_id <- .mod_qi(con, mod_diff_table)
+  if (run$phase == "compute") {
+    # Fully-in-DuckDB closed-form tests render straight into the table: they are
+    # aggregation-based (GROUP BY locus, no global sort) and need no R round-trip.
+    indb_lazy <- list(
+      welch_t   = .calc_diff_welch_t,
+      prop_z    = .calc_diff_prop_z,
+      quasi_bin = .calc_diff_quasi_bin
+    )
 
-  sql_methods <- c(indb_lazy, list(wilcox = .calc_diff_wilcox))
-  if (calc_type %in% names(sql_methods)) {
-    per_batch <- function(slice, gv) sql_methods[[calc_type]](slice)
-    .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
-                               loci_per_batch = loci_per_batch, checkpoint = run$run_id)
-  } else {
-    per_batch <- .diff_r_method(calc_type)
-    if (!is.null(n_cores) && n_cores > 1L) {
-      .calc_diff_stream_parallel(mod_db, input_table, mod_counts_col,
-        cases, controls, min_sites, min_cov_sample, min_cov_group,
-        con, mod_diff_table, mod_type, calc_type, n_cores, loci_per_batch, checkpoint = run)
-    } else {
+    sql_methods <- c(indb_lazy, list(wilcox = .calc_diff_wilcox))
+    if (calc_type %in% names(sql_methods)) {
+      per_batch <- function(slice, gv) sql_methods[[calc_type]](slice)
       .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
-                                 loci_per_batch = loci_per_batch, checkpoint = run$run_id)
+        loci_per_batch = loci_per_batch, checkpoint = run$run_id
+      )
+    } else {
+      per_batch <- .diff_r_method(calc_type)
+      if (!is.null(n_cores) && n_cores > 1L) {
+        .calc_diff_stream_parallel(mod_db, input_table, mod_counts_col,
+          cases, controls, min_sites, min_cov_sample, min_cov_group,
+          con, mod_diff_table, mod_type, calc_type, n_cores, loci_per_batch,
+          checkpoint = run
+        )
+      } else {
+        .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
+          loci_per_batch = loci_per_batch, checkpoint = run$run_id
+        )
+      }
     }
-  }
 
-  DBI::dbExecute(con,paste0("UPDATE _modseqr_runs SET phase='adjust' WHERE run_id=",.mod_qs(con,run$run_id)))
+    DBI::dbExecute(con, paste0("UPDATE _modseqr_runs SET phase='adjust' WHERE run_id=", .mod_qs(con, run$run_id)))
   }
-  if (run$phase != "ready") DBI::dbWithTransaction(con, {
-  # Coverage filter: drop loci that cannot support a meaningful comparison --
-  # either group has no covered samples (num_samples_* is NULL) or fewer than
-  # min_samples covered samples. This is applied BEFORE the BH step so that
-  # under-powered/degenerate loci do not inflate the multiple-testing denominator.
-  # Loci with an empty group are always removed (a test there is undefined);
-  # min_samples adds a stricter per-group minimum when supplied.
-  if (DBI::dbExistsTable(con, mod_diff_table) &&
-      all(c("num_samples_case", "num_samples_control") %in%
+  if (run$phase != "ready") {
+    DBI::dbWithTransaction(con, {
+      # Coverage filter: drop loci that cannot support a meaningful comparison --
+      # either group has no covered samples (num_samples_* is NULL) or fewer than
+      # min_samples covered samples. This is applied BEFORE the BH step so that
+      # under-powered/degenerate loci do not inflate the multiple-testing denominator.
+      # Loci with an empty group are always removed (a test there is undefined);
+      # min_samples adds a stricter per-group minimum when supplied.
+      if (DBI::dbExistsTable(con, mod_diff_table) &&
+        all(c("num_samples_case", "num_samples_control") %in%
           DBI::dbListFields(con, mod_diff_table))) {
-    floor_n <- if (!is.null(min_samples) && min_samples > 0) as.integer(min_samples) else 1L
-    n_pre <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_id))$n
-    DBI::dbExecute(con, sprintf(
-      "DELETE FROM %s
+        floor_n <- if (!is.null(min_samples) && min_samples > 0) as.integer(min_samples) else 1L
+        n_pre <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_id))$n
+        DBI::dbExecute(con, sprintf(
+          "DELETE FROM %s
        WHERE num_samples_case IS NULL OR num_samples_control IS NULL
           OR num_samples_case < %d OR num_samples_control < %d",
-      mod_diff_id, floor_n, floor_n))
-    n_post <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_id))$n
-    if (n_post < n_pre) {
-      message("Coverage filter (min_samples = ", floor_n, " per group): kept ",
-              format(n_post, big.mark = ","), " of ", format(n_pre, big.mark = ","),
-              " loci (dropped ", format(n_pre - n_post, big.mark = ","), ").")
-    }
-    if (n_post == 0) {
-      stop("calc_mod_diff(): every locus was removed by the coverage filter ",
-           "(min_samples = ", floor_n, "). Lower min_samples or check sample coverage.")
-    }
+          mod_diff_id, floor_n, floor_n
+        ))
+        n_post <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", mod_diff_id))$n
+        if (n_post < n_pre) {
+          message(
+            "Coverage filter (min_samples = ", floor_n, " per group): kept ",
+            format(n_post, big.mark = ","), " of ", format(n_pre, big.mark = ","),
+            " loci (dropped ", format(n_pre - n_post, big.mark = ","), ")."
+          )
+        }
+        if (n_post == 0) {
+          stop(
+            "calc_mod_diff(): every locus was removed by the coverage filter ",
+            "(min_samples = ", floor_n, "). Lower min_samples or check sample coverage."
+          )
+        }
+      }
+
+      .mod_adjust_bh(con, mod_diff_table)
+
+      DBI::dbExecute(con, paste0("UPDATE _modseqr_runs SET phase='ready' WHERE run_id=", .mod_qs(con, run$run_id)))
+    })
   }
-
-  # Compute BH-adjusted p-values entirely in DuckDB using window functions.
-  # Avoids collecting the full result into R for p.adjust() + arrange().
-  # Only non-NULL p-values are ranked and counted toward the BH denominator;
-  # any locus with a NULL p-value (e.g. zero-variance rank-sum) keeps NULL for
-  # both p_val and p_adjust rather than being coerced to a tiny value.
-  dbl_min <- .Machine$double.xmin
-  DBI::dbExecute(.get_con(mod_db), sprintf(
-    "CREATE OR REPLACE TABLE %s AS
-     WITH ranked AS (
-       SELECT *,
-         CASE WHEN p_val IS NOT NULL
-              THEN ROW_NUMBER() OVER (ORDER BY p_val NULLS LAST) END AS _r,
-         COUNT(p_val) OVER () AS _n
-       FROM %s
-     ),
-     bh AS (
-       SELECT *,
-         CASE WHEN p_val IS NOT NULL
-              THEN LEAST(p_val * CAST(_n AS DOUBLE) / _r, 1.0) END AS _bh_raw
-       FROM ranked
-     ),
-     bh_cummin AS (
-       SELECT *,
-         MIN(_bh_raw) OVER (ORDER BY _r DESC NULLS LAST
-                            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS _p_adj
-       FROM bh
-     )
-     SELECT * EXCLUDE (_r, _n, _bh_raw, _p_adj, p_val),
-       CASE WHEN p_val IS NULL THEN NULL ELSE GREATEST(p_val,  %.17g) END AS p_val,
-       CASE WHEN p_val IS NULL THEN NULL ELSE GREATEST(_p_adj, %.17g) END AS p_adjust
-     FROM bh_cummin
-     ORDER BY _p_adj NULLS LAST",
-    mod_diff_id, mod_diff_id, dbl_min, dbl_min
-  ))
-
-  DBI::dbExecute(con,paste0("UPDATE _modseqr_runs SET phase='ready' WHERE run_id=",.mod_qs(con,run$run_id)))
-  })
-  .mod_batch_completed(run$run_id,"ready")
-  .mod_publish(con,run)
+  .mod_batch_completed(run$run_id, "ready")
+  .mod_publish(con, run)
   mod_diff_table <- requested_output
 
   end_time <- Sys.time()
@@ -523,12 +573,16 @@ calc_mod_diff <- function(mod_db,
   if (total_seconds > 60) {
     # If greater than 60 seconds, convert to numeric minutes for display
     total_minutes <- as.numeric(total_time_difftime, units = "mins")
-    message("Mod diff analysis complete! ", mod_diff_table, " table successfully created!",
-            "\nTime elapsed: ", round(total_minutes, 2), " minutes\n")
+    message(
+      "Mod diff analysis complete! ", mod_diff_table, " table successfully created!",
+      "\nTime elapsed: ", round(total_minutes, 2), " minutes\n"
+    )
   } else {
     # Otherwise, display in numeric seconds
-    message("Mod diff analysis complete! ", mod_diff_table, " table successfully created!",
-            "\nTime elapsed: ", round(total_seconds, 2), " seconds\n")
+    message(
+      "Mod diff analysis complete! ", mod_diff_table, " table successfully created!",
+      "\nTime elapsed: ", round(total_seconds, 2), " seconds\n"
+    )
   }
 
   # Detect table type to give informative message
@@ -538,16 +592,16 @@ calc_mod_diff <- function(mod_db,
   }
 
   # Print a preview of what table looks like
-  result_head <- dplyr::tbl(.get_con(mod_db), mod_diff_table) |> head() |> dplyr::collect()
+  result_head <- dplyr::tbl(.get_con(mod_db), mod_diff_table) |>
+    head() |>
+    dplyr::collect()
   print(result_head)
 
   mod_db$current_table <- mod_diff_table
-  mod_db$last_result   <- result_head
+  mod_db$last_result <- result_head
   mod_db <- .modhelper_cleanup(mod_db)
   invisible(mod_db)
 }
-
-
 
 
 ## Rebuild the differential input lazy tbl from scratch on a given connection.
@@ -558,8 +612,7 @@ calc_mod_diff <- function(mod_db,
 ## (no messaging; calc_mod_diff() already reported these filters' effect on
 ## the serial in_dat, which uses the same source table and predicates).
 .build_diff_in_dat <- function(con, input_table, mod_counts_col, cases, controls,
-                               min_sites, min_cov_sample = NULL, min_cov_group = NULL)
-{
+                               min_sites, min_cov_sample = NULL, min_cov_group = NULL) {
   cols <- colnames(dplyr::tbl(con, input_table))
   d <- dplyr::tbl(con, input_table) |>
     dplyr::select(
@@ -619,18 +672,21 @@ calc_mod_diff <- function(mod_db,
 ## continuity correction (wilcox.test(exact=FALSE, correct=TRUE)).
 ## Returns a tbl_lazy; connection-time spill-to-disk config handles datasets that
 ## exceed RAM within a single query.
-.calc_diff_wilcox <- function(in_dat)
-{
-  con        <- dbplyr::remote_con(in_dat)
-  group_vars <- setdiff(colnames(in_dat),
-                        c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites"))
-
-  qi <- function(nms) paste(
-    vapply(nms, function(nm) as.character(DBI::dbQuoteIdentifier(con, nm)), character(1)),
-    collapse = ", "
+.calc_diff_wilcox <- function(in_dat) {
+  con <- dbplyr::remote_con(in_dat)
+  group_vars <- setdiff(
+    colnames(in_dat),
+    c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites")
   )
 
-  src_sql   <- as.character(dbplyr::sql_render(in_dat))
+  qi <- function(nms) {
+    paste(
+      vapply(nms, function(nm) as.character(DBI::dbQuoteIdentifier(con, nm)), character(1)),
+      collapse = ", "
+    )
+  }
+
+  src_sql <- as.character(dbplyr::sql_render(in_dat))
   gvars_sql <- qi(group_vars)
 
   sql <- glue::glue("
@@ -751,18 +807,20 @@ calc_mod_diff <- function(mod_db,
 ## conditional aggregation over the slice (one row per locus, already pivoted),
 ## collects that compact result into R, runs vectorized Fisher, and returns a
 ## data frame. R input is bounded to the current locus batch.
-.calc_diff_fisher <- function(in_dat, group_vars, calc_type)
-{
+.calc_diff_fisher <- function(in_dat, group_vars, calc_type) {
   con <- dbplyr::remote_con(in_dat)
 
-  qi <- function(nms) paste(
-    vapply(nms, function(nm) as.character(DBI::dbQuoteIdentifier(con, nm)), character(1)),
-    collapse = ", "
-  )
+  qi <- function(nms) {
+    paste(
+      vapply(nms, function(nm) as.character(DBI::dbQuoteIdentifier(con, nm)), character(1)),
+      collapse = ", "
+    )
+  }
   gvars_sql <- qi(group_vars)
-  src_sql   <- as.character(dbplyr::sql_render(in_dat))
+  src_sql <- as.character(dbplyr::sql_render(in_dat))
 
-  agg_sql <- sprintf("
+  agg_sql <- sprintf(
+    "
     SELECT %s,
       COUNT(DISTINCT CASE WHEN exp_group = 'case'    THEN sample_name END) AS num_samples_case,
       COUNT(DISTINCT CASE WHEN exp_group = 'control' THEN sample_name END) AS num_samples_control,
@@ -777,19 +835,21 @@ calc_mod_diff <- function(mod_db,
   )
 
   dat <- DBI::dbGetQuery(con, agg_sql)
-  if (nrow(dat) == 0) return(data.frame())
+  if (nrow(dat) == 0) {
+    return(data.frame())
+  }
 
-  dat$c_counts_case    <- dat$num_calls_case    - dat$mod_counts_case
+  dat$c_counts_case <- dat$num_calls_case - dat$mod_counts_case
   dat$c_counts_control <- dat$num_calls_control - dat$mod_counts_control
-  dat$mod_frac_case    <- dat$mod_counts_case    / dat$num_calls_case
+  dat$mod_frac_case <- dat$mod_counts_case / dat$num_calls_case
   dat$mod_frac_control <- dat$mod_counts_control / dat$num_calls_control
-  dat$meth_diff        <- dat$mod_frac_case - dat$mod_frac_control
+  dat$meth_diff <- dat$mod_frac_case - dat$mod_frac_control
 
   dat$p_val <- switch(calc_type,
     fast_fisher = .fast_fisher(
       q = dat$mod_counts_case,
       m = dat$mod_counts_case + dat$mod_counts_control,
-      n = dat$c_counts_case   + dat$c_counts_control,
+      n = dat$c_counts_case + dat$c_counts_control,
       k = dat$num_calls_case
     ),
     r_fisher = .r_fisher(
@@ -807,7 +867,7 @@ calc_mod_diff <- function(mod_db,
   dhyper_val <- 0.5 * dhyper(q, m, n, k)
 
   pval_right <- phyper(q, m, n, k, lower.tail = FALSE) + dhyper_val
-  pval_left  <- phyper(q - 1, m, n, k, lower.tail = TRUE) + dhyper_val
+  pval_left <- phyper(q - 1, m, n, k, lower.tail = TRUE) + dhyper_val
 
   # Return min tail * 2
   pmin(pval_right, pval_left) * 2
@@ -841,15 +901,15 @@ calc_mod_diff <- function(mod_db,
 # }
 
 
-.r_fisher <- function(a, b, c, d)
-{
+.r_fisher <- function(a, b, c, d) {
   mat <- cbind(a, b, c, d)
 
-  apply(mat, 1,
-        \(x)
-        {
-          fisher.test(matrix(x, 2))$p.val
-        })
+  apply(
+    mat, 1,
+    \(x)        {
+      fisher.test(matrix(x, 2))$p.val
+    }
+  )
 }
 
 
@@ -859,7 +919,8 @@ calc_mod_diff <- function(mod_db,
   con <- dbplyr::remote_con(in_dat)
   qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
   src <- as.character(dbplyr::sql_render(in_dat))
-  dat <- DBI::dbGetQuery(con, sprintf("SELECT %s,
+  dat <- DBI::dbGetQuery(con, sprintf(
+    "SELECT %s,
     COUNT(*) FILTER (WHERE exp_group = 'case') AS num_samples_case,
     COUNT(*) FILTER (WHERE exp_group = 'control') AS num_samples_control,
     COALESCE(SUM(num_calls) FILTER (WHERE exp_group = 'case'), 0)::DOUBLE AS num_calls_case,
@@ -872,11 +933,16 @@ calc_mod_diff <- function(mod_db,
       NOT isfinite(num_calls) OR NOT isfinite(mod_counts) OR num_calls < 0 OR
       mod_counts < 0 OR mod_counts > num_calls) AS invalid_counts
     FROM (%s) s GROUP BY %s", paste(qi(group_vars), collapse = ", "), src,
-    paste(qi(group_vars), collapse = ", ")))
-  if (!nrow(dat)) return(data.frame())
+    paste(qi(group_vars), collapse = ", ")
+  ))
+  if (!nrow(dat)) {
+    return(data.frame())
+  }
   dat$meth_diff <- dat$mod_frac_case - dat$mod_frac_control
-  dat$p_val <- .binomial_group_lrt(dat$mod_counts_case, dat$num_calls_case,
-                                  dat$mod_counts_control, dat$num_calls_control)
+  dat$p_val <- .binomial_group_lrt(
+    dat$mod_counts_case, dat$num_calls_case,
+    dat$mod_counts_control, dat$num_calls_control
+  )
   dat$p_val[dat$invalid_counts > 0] <- NA_real_
   dat$invalid_counts <- NULL
   dat
@@ -888,16 +954,22 @@ calc_mod_diff <- function(mod_db,
   p <- rep(NA_real_, length(x1))
   ok <- is.finite(x1) & is.finite(n1) & is.finite(x0) & is.finite(n0) &
     n1 > 0 & n0 > 0 & x1 >= 0 & x0 >= 0 & x1 <= n1 & x0 <= n0
-  if (!any(ok)) return(p)
-  x1 <- x1[ok]; n1 <- n1[ok]; x0 <- x0[ok]; n0 <- n0[ok]
+  if (!any(ok)) {
+    return(p)
+  }
+  x1 <- x1[ok]
+  n1 <- n1[ok]
+  x0 <- x0[ok]
+  n0 <- n0[ok]
   pooled <- (x1 + x0) / (n1 + n0)
   term <- function(x, n, expected) {
-    z <- numeric(length(x)); use <- x > 0
+    z <- numeric(length(x))
+    use <- x > 0
     z[use] <- x[use] * log1p((x[use] / n[use] - expected[use]) / expected[use])
     z
   }
-  dev <- 2 * (term(x1, n1, pooled) + term(n1-x1, n1, 1-pooled) +
-                term(x0, n0, pooled) + term(n0-x0, n0, 1-pooled))
+  dev <- 2 * (term(x1, n1, pooled) + term(n1 - x1, n1, 1 - pooled) +
+    term(x0, n0, pooled) + term(n0 - x0, n0, 1 - pooled))
   p[ok] <- stats::pchisq(pmax(dev, 0), df = 1, lower.tail = FALSE)
   p
 }
@@ -905,9 +977,13 @@ calc_mod_diff <- function(mod_db,
 # Retained internal scalar entry point for reference checks and callers.
 .logreg <- function(mod_frac, cov, exp_group) {
   ok <- is.finite(mod_frac) & is.finite(cov) & cov > 0 & !is.na(exp_group)
-  if (any(mod_frac[ok] < 0 | mod_frac[ok] > 1)) return(NA_real_)
+  if (any(mod_frac[ok] < 0 | mod_frac[ok] > 1)) {
+    return(NA_real_)
+  }
   take <- ok & exp_group == "case"
   other <- ok & exp_group == "control"
-  .binomial_group_lrt(sum(mod_frac[take] * cov[take]), sum(cov[take]),
-                      sum(mod_frac[other] * cov[other]), sum(cov[other]))
+  .binomial_group_lrt(
+    sum(mod_frac[take] * cov[take]), sum(cov[take]),
+    sum(mod_frac[other] * cov[other]), sum(cov[other])
+  )
 }

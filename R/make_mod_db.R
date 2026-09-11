@@ -81,13 +81,17 @@
 #' @examples
 #' \dontrun{
 #' # 1) Directory of CH3 files (non-recursive scan for *.ch3)
-#' mod_db <- make_mod_db(ch3_files = "path/to/ch3_dir",
-#'                        db_name   = "my_db")
+#' mod_db <- make_mod_db(
+#'   ch3_files = "path/to/ch3_dir",
+#'   db_name = "my_db"
+#' )
 #'
 #' # 2) Explicit files (auto-sample names from stems)
-#' mod_db <- make_mod_db(ch3_files = c("A.ch3", "B.ch3"),
-#'                        db_name   = "two_samples.mod.db",
-#'                        min_read_length = 100, min_base_qual = 10)
+#' mod_db <- make_mod_db(
+#'   ch3_files = c("A.ch3", "B.ch3"),
+#'   db_name = "two_samples.mod.db",
+#'   min_read_length = 100, min_base_qual = 10
+#' )
 #'
 #' # 3) Named inputs (sample_name set from names)
 #' mod_db <- make_mod_db(
@@ -104,7 +108,7 @@
 #' mod_db <- make_mod_db(
 #'   ch3_files    = c(S1 = "A.ch3", S2 = "B.ch3"),
 #'   db_name      = "chr1_chrX_only",
-#'   chrom        = c("chr1","chrX"),
+#'   chrom        = c("chr1", "chrX"),
 #'   memory_limit = "32GB",
 #'   threads      = 8
 #' )
@@ -131,15 +135,14 @@ make_mod_db <- function(ch3_files,
                         db_name,
                         chrom = NULL,
                         min_read_length = 50,
-                        min_call_prob  = 0.9,
-                        min_base_qual  = 10,
+                        min_call_prob = 0.9,
+                        min_base_qual = 10,
                         flag = NULL,
                         threads = NULL,
                         memory_limit = NULL,
                         temp_dir = NULL,
                         batch_size = NULL,
-                        storage = c("external", "materialized"))
-{
+                        storage = c("external", "materialized")) {
   storage <- match.arg(storage)
   start_time <- Sys.time()
   if (length(ch3_files) == 0) stop("No files provided.")
@@ -157,10 +160,10 @@ make_mod_db <- function(ch3_files,
     if (grepl("=", entry, fixed = TRUE)) {
       parts <- strsplit(entry, "=", fixed = TRUE)[[1]]
       nm <- trimws(parts[1])
-      p  <- trimws(paste(parts[-1], collapse = "="))
+      p <- trimws(paste(parts[-1], collapse = "="))
     } else {
       nm <- NA_character_
-      p  <- entry
+      p <- entry
     }
     list(name = nm, path = p)
   }
@@ -171,13 +174,17 @@ make_mod_db <- function(ch3_files,
     if (dir.exists(p)) {
       fs <- list.files(p, pattern = "\\.ch3$", full.names = TRUE, recursive = FALSE)
       if (length(fs) == 0) stop("No .ch3 files in directory: ", p)
-      data.frame(sample_name = if (!is.na(nm)) nm else NA_character_,
-                 file = normalizePath(fs, winslash = "/"),
-                 stringsAsFactors = FALSE)
+      data.frame(
+        sample_name = if (!is.na(nm)) nm else NA_character_,
+        file = normalizePath(fs, winslash = "/"),
+        stringsAsFactors = FALSE
+      )
     } else {
-      data.frame(sample_name = nm,
-                 file = normalizePath(p, winslash = "/"),
-                 stringsAsFactors = FALSE)
+      data.frame(
+        sample_name = nm,
+        file = normalizePath(p, winslash = "/"),
+        stringsAsFactors = FALSE
+      )
     }
   }
 
@@ -189,7 +196,7 @@ make_mod_db <- function(ch3_files,
 
   # --- derive robust fallback names in R (not SQL) ---------------------------------
   derive_sample_from_path <- function(p) {
-    b    <- basename(p)
+    b <- basename(p)
     stem <- sub("(?i)\\.ch3$", "", b, perl = TRUE)
     stem <- sub("-[0-9]+$", "", stem, perl = TRUE)
     stem
@@ -199,26 +206,34 @@ make_mod_db <- function(ch3_files,
   df_files$sample_name[need_name] <- vapply(
     df_files$file[need_name], derive_sample_from_path, character(1)
   )
-  if (anyDuplicated(df_files$file))
+  if (anyDuplicated(df_files$file)) {
     stop("Each CH3 file must appear exactly once; duplicate source paths were supplied.")
+  }
 
   # --- DB setup -------------------------------------------------------------------
   if (!grepl("\\.mod\\.db$", db_name)) db_name <- paste0(db_name, ".mod.db")
   cat("Building Database...\n")
 
   file_batch_size <- if (is.null(batch_size)) nrow(df_files) else as.integer(batch_size[1])
-  if (!is.finite(file_batch_size) || file_batch_size < 1)
+  if (!is.finite(file_batch_size) || file_batch_size < 1) {
     stop("batch_size must be an integer >= 1 when provided.")
+  }
 
   # Open a private build connection with resource limits configured at engine level.
-  cfg <- .resolve_duckdb_config(list(memory_limit = memory_limit,
-                                     temp_dir     = temp_dir,
-                                     threads      = threads), db_name)
+  cfg <- .resolve_duckdb_config(list(
+    memory_limit = memory_limit,
+    temp_dir = temp_dir,
+    threads = threads
+  ), db_name)
   con <- DBI::dbConnect(duckdb::duckdb(db_name, config = cfg), read_only = FALSE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  engine_key <- basename(tempfile("private_engine_"))
+  .mod_register_engine(con, engine_key, cfg)
+  on.exit(.mod_release_engine(engine_key), add = TRUE)
 
-  if (length(DBI::dbListTables(con)))
+  if (length(DBI::dbListTables(con))) {
     stop("Target database already contains tables. Choose a new db_name to preserve existing analyses.")
+  }
 
   # --- small mapping table (path -> optional sample_name) -------------------------
   DBI::dbWriteTable(con, "file_map", df_files, temporary = TRUE, overwrite = TRUE)
@@ -251,7 +266,7 @@ make_mod_db <- function(ch3_files,
   )
 
   union_has_read_position <- "read_position" %in% names(schema_all)
-  all_have_read_position  <- union_has_read_position
+  all_have_read_position <- union_has_read_position
   if (union_has_read_position) {
     all_have_read_position <- all(vapply(df_files$file, function(fp) {
       one_sql <- sprintf(
@@ -287,12 +302,13 @@ make_mod_db <- function(ch3_files,
     DBI::dbWithTransaction(con, {
       DBI::dbWriteTable(con, "_modseqr_sources", records)
       DBI::dbWriteTable(con, "_modseqr_source_settings", data.frame(
-        storage=storage, projection=wanted_sql, filter_sql=where_clause))
+        storage = storage, projection = wanted_sql, filter_sql = where_clause
+      ))
       .mod_source_view(con)
     })
   } else {
-  # --- create calls table schema once, then append file batches -------------------
-  create_calls_sql <- glue::glue("
+    # --- create calls table schema once, then append file batches -------------------
+    create_calls_sql <- glue::glue("
     CREATE TABLE calls AS
     WITH src AS (
       SELECT *
@@ -311,14 +327,14 @@ make_mod_db <- function(ch3_files,
     FROM tagged
     WHERE 1=0
   ")
-  DBI::dbExecute(con, create_calls_sql)
+    DBI::dbExecute(con, create_calls_sql)
 
-  for (i in seq.int(1, nrow(df_files), by = file_batch_size)) {
-    j <- min(i + file_batch_size - 1, nrow(df_files))
-    batch_files   <- df_files$file[i:j]
-    batch_list_sql <- paste0("['", paste(esc(batch_files), collapse = "','"), "']")
+    for (i in seq.int(1, nrow(df_files), by = file_batch_size)) {
+      j <- min(i + file_batch_size - 1, nrow(df_files))
+      batch_files <- df_files$file[i:j]
+      batch_list_sql <- paste0("['", paste(esc(batch_files), collapse = "','"), "']")
 
-    insert_sql <- glue::glue("
+      insert_sql <- glue::glue("
       INSERT INTO calls
       WITH src AS (
         SELECT *
@@ -336,9 +352,8 @@ make_mod_db <- function(ch3_files,
       FROM tagged
       {where_clause}
     ")
-    DBI::dbExecute(con, insert_sql)
-  }
-
+      DBI::dbExecute(con, insert_sql)
+    }
   }
 
   # --- capture row counts before closing ------------------------------------------
@@ -350,19 +365,27 @@ make_mod_db <- function(ch3_files,
   # --- finish --------------------------------------------------------------------
   total_seconds <- as.numeric(Sys.time() - start_time, units = "secs")
   if (total_seconds > 60) {
-    message("Database created at ", db_name,
-            "\nTime elapsed: ", round(total_seconds / 60, 2), " minutes\n")
+    message(
+      "Database created at ", db_name,
+      "\nTime elapsed: ", round(total_seconds / 60, 2), " minutes\n"
+    )
   } else {
-    message("Database created at ", db_name,
-            "\nTime elapsed: ", round(total_seconds, 2), " seconds\n")
+    message(
+      "Database created at ", db_name,
+      "\nTime elapsed: ", round(total_seconds, 2), " seconds\n"
+    )
   }
 
   # on.exit closes con — build the disconnected skeleton to return
-  mod_db <- .make_mod_db_skeleton(db_name,
-                                   list(memory_limit = memory_limit,
-                                        temp_dir     = temp_dir,
-                                        threads      = threads))
+  mod_db <- .make_mod_db_skeleton(
+    db_name,
+    list(
+      memory_limit = memory_limit,
+      temp_dir = temp_dir,
+      threads = threads
+    )
+  )
   mod_db$current_table <- "calls"
-  mod_db$last_result   <- sample_counts
+  mod_db$last_result <- sample_counts
   invisible(mod_db)
 }

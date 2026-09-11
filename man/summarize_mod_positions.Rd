@@ -46,8 +46,7 @@ Default: \code{c("m","h","m + h")}.}
 
 \item{min_num_calls}{Minimum total calls required at a position to be written (default \code{1}).}
 
-\item{batch_size}{Ignored. Kept for backward compatibility. The function now
-commits one sample/chromosome partition at a time.}
+\item{batch_size}{Genomic bases per preparation/checkpoint block; NULL uses configure_mod_resources().}
 
 \item{overwrite}{Permit atomic replacement of an existing output after success.
 Previous data are retained under a versioned name. FALSE rejects replacement.}

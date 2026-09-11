@@ -45,7 +45,7 @@ Invisibly returns the updated \code{"mod_db"} object with
 }
 \description{
 This function collapses significant windows in a methylation dataset by merging
-contiguous regions that meet the specified criteria. Can only collapse windows 
+contiguous regions that meet the specified criteria. Can only collapse windows
 once a differential modification analysis (calc_mod_diff()) has been called.
 }
 \details{

@@ -1,0 +1,5 @@
+"stage","samples","loci","source_rows","engine_mb","elapsed_seconds","output_rows","rss_after_bytes"
+"windows",400,2000,8e+05,256,28.789,32000,320339968
+"log_reg",400,2000,8e+05,256,2.397,2000,349847552
+"beta_bin",400,2000,8e+05,256,3.924,2000,369901568
+"exact_qc",400,2000,8e+05,256,1.785,NA,447938560

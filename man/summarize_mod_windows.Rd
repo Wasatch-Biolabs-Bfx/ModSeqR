@@ -48,7 +48,7 @@ requested count columns. Position inputs are anchored at start.}
 
 \item{min_num_calls}{Minimum calls per emitted window, at least one.}
 
-\item{batch_size}{Maximum windows per SQL batch, default 10000 when NULL.
+\item{batch_size}{Maximum windows per SQL batch, default 10000 when NULL, further capped by the configured genomic span divided by step_size.
 This controls window output size, not the raw input or the DuckDB memory cap.}
 
 \item{overwrite}{Allow replacement of an existing output. Its previous contents
@@ -89,7 +89,7 @@ zero and must first be rebuilt from calls.
 Persistent per-sample/chromosome prefix tables and batch checkpoints live in
 the database, independently of disposable scratch. Building each prefix is
 a SQL aggregation/sort that can spill under the connection memory limit; it
-is not subdivided by batch_size. Window output is bounded by batch_size.
+is subdivided into local prefix preparations covering each output block plus its window width.
 No raw cohort data enters R. An initial fingerprint scan detects changed
 inputs on restart. Completed output is published by a transactional rename.
 }

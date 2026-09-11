@@ -5,7 +5,7 @@
   .modhelper_check_cols(con, input_table, c("sample_name", value))
   if (!length(keys)) stop("QC requires locus identifiers.")
   max_loci <- .window_integer(max_loci, "max_loci", 1e7)
-  memory_mb <- .window_integer(memory_mb, "memory_mb", 1e6)
+  memory_mb <- min(.window_integer(memory_mb, "memory_mb", 1e6), .mod_resource_config()$r_mb)
   if (length(seed) != 1 || !is.finite(seed)) stop("seed must be finite.")
   aggregators <- list(mean = "AVG", median = "MEDIAN", min = "MIN", max = "MAX", sum = "SUM")
   functions <- list(mean = mean, median = stats::median, min = min, max = max, sum = sum)

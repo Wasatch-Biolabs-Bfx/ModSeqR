@@ -31,8 +31,9 @@
 #' @param plot Whether to draw the PCA plot; default TRUE.
 #' @param missing Missing-value policy: mean imputation (default) or complete loci.
 #' @param components Maximum principal component scores to retain; default 10.
+#' @param mode Panel (default) or exact all-locus streaming Gram-matrix PCA. Exact mode returns sample scores and variances, without feature loadings.
 #' @return Invisibly returns the \code{"mod_db"} object with \code{last_result} set to a named
-#'   list with elements \code{pca} (the \code{prcomp} object) and \code{scores} (a data frame of
+#'   list with elements \code{pca} (a decomposition; exact mode omits feature loadings) and \code{scores} (a data frame of
 #'   PC coordinates per sample). Retrieve with \code{get_mod_result(mod_db)}. Also prints the PCA
 #'   panel size and imputation count. The result also records panel provenance and
 #'   missing-value policy; the plot is optional.
@@ -58,7 +59,7 @@
 plot_mod_pca <- function(
   mod_db, input_table = "positions", value = mh_frac, save_path = NULL,
   max_rows = NULL, call_type = NULL, max_loci = 10000, memory_mb = 256, seed = 1, panel = NULL,
-  plot = TRUE, missing = c("mean", "complete"), components = 10
+  plot = TRUE, missing = c("mean", "complete"), components = 10, mode = c("panel", "exact")
 ) {
   if (!is.null(call_type)) input_table <- call_type
   if (!is.null(max_rows)) max_loci <- max_rows
@@ -66,30 +67,41 @@ plot_mod_pca <- function(
   components <- .window_integer(components, "components", 1000)
   mod_db <- .modhelper_connectDB(mod_db)
   value_col <- rlang::as_name(rlang::ensym(value))
-  if (is.null(panel)) panel <- .mod_qc_matrix(mod_db, input_table, value_col, max_loci, memory_mb, seed)
-  if (panel$input_table != input_table || panel$value != value_col) stop("QC panel input/value does not match.")
-  x <- panel$matrix
-  if (any(colSums(is.finite(x)) == 0)) stop("A sample has no finite values on the QC panel.")
-  keep <- if (missing == "complete") rowSums(is.finite(x)) == ncol(x) else rowSums(is.finite(x)) >= 2
-  x <- x[keep, , drop = FALSE]
-  if (nrow(x) < 2) stop("Fewer than two usable panel loci for PCA. Adjust the panel or missing-value policy.")
-  imputed <- sum(is.na(x))
-  if (imputed) {
-    means <- rowMeans(x, na.rm = TRUE)
-    idx <- which(is.na(x), arr.ind = TRUE)
-    x[idx] <- means[idx[, 1]]
+  mode <- match.arg(mode)
+  if (mode == "exact") {
+    exact <- .mod_qc_exact(mod_db, input_table, value_col, memory_mb, missing, components)
+    if (is.null(exact$pca)) stop("Too few usable loci or a sample has no observations for PCA.")
+    result <- exact$pca
+    panel <- list(table = exact$table, seed = NA, input_table = input_table, value = value_col)
+    imputed <- exact$imputed_values
+    used_loci <- exact$used_loci
+  } else {
+    if (is.null(panel)) panel <- .mod_qc_matrix(mod_db, input_table, value_col, max_loci, memory_mb, seed)
+    if (panel$input_table != input_table || panel$value != value_col) stop("QC panel input/value does not match.")
+    x <- panel$matrix
+    if (any(colSums(is.finite(x)) == 0)) stop("A sample has no finite values on the QC panel.")
+    keep <- if (missing == "complete") rowSums(is.finite(x)) == ncol(x) else rowSums(is.finite(x)) >= 2
+    x <- x[keep, , drop = FALSE]
+    if (nrow(x) < 2) stop("Fewer than two usable panel loci for PCA. Adjust the panel or missing-value policy.")
+    imputed <- sum(is.na(x))
+    if (imputed) {
+      means <- rowMeans(x, na.rm = TRUE)
+      idx <- which(is.na(x), arr.ind = TRUE)
+      x[idx] <- means[idx[, 1]]
+    }
+    # Preserve sample-wise standardization across loci used by the previous PCA.
+    deviations <- apply(x, 2, stats::sd)
+    deviations[!is.finite(deviations) | deviations == 0] <- 1
+    x <- scale(x, center = TRUE, scale = deviations)
+    result <- stats::prcomp(t(x), rank. = min(components, ncol(x) - 1, nrow(x)))
+    used_loci <- nrow(x)
   }
-  # Preserve sample-wise standardization across loci used by the previous PCA.
-  deviations <- apply(x, 2, stats::sd)
-  deviations[!is.finite(deviations) | deviations == 0] <- 1
-  x <- scale(x, center = TRUE, scale = deviations)
-  result <- stats::prcomp(t(x), rank. = min(components, ncol(x) - 1, nrow(x)))
   scores <- as.data.frame(result$x)
   scores$sample_name <- rownames(result$x)
   if (!"PC2" %in% names(scores)) scores$PC2 <- 0
   variance <- result$sdev^2
   fraction <- if (sum(variance) > 0) variance / sum(variance) else rep(0, length(variance))
-  message("PCA: ", nrow(x), " panel loci; ", imputed, " values imputed (policy: ", missing, ").")
+  message("PCA: ", used_loci, " panel loci; ", imputed, " values imputed (policy: ", missing, ").")
   if (plot) {
     p <- ggplot2::ggplot(scores, ggplot2::aes(PC1, PC2, color = sample_name)) +
       ggplot2::geom_point() +
@@ -104,7 +116,7 @@ plot_mod_pca <- function(
   }
   mod_db$last_result <- list(
     pca = result, scores = scores, panel = panel[c("table", "seed", "input_table", "value")],
-    used_loci = sum(keep), imputed_values = imputed, missing = missing
+    used_loci = used_loci, imputed_values = imputed, missing = missing
   )
   invisible(mod_db)
 }

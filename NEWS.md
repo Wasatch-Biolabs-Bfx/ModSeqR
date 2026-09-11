@@ -1,5 +1,12 @@
 # ModSeqR 2.0.0.9000 — scalability foundation (development)
 
+- Share memory allowances across engines and workers; add genomic preparation blocks, local window prefixes and narrow global BH correction.
+- Add durable read layouts, annotation-aware read summaries, unique inside-region CpG voting, and dependency-aware named results, filter/trim blocks and partitioned CSV/Parquet exports.
+- Add explicit independent-sample adaptive discovery with CpG boundary refinement and fresh final region counts.
+- Add project pack/open, existing-database external conversion, incremental samples, per-sample position reuse, safe owned-artifact pruning and Parquet layout probes.
+- Add covariate contrasts, fixed/random subject effects and a two-pass global empirical-Bayes mode on the bounded worker scheduler. Optional glmmTMB supports beta-binomial covariates and random-intercept count models.
+- Add exact all-locus correlation/PCA with checkpointed sample-matrix state. Default R collection is capped at 100,000 rows; lazy and iterative access process full results. See `review/scalability/SIX_AREA_IMPLEMENTATION.md` for migration and validation limits.
+
 - Default to external CH3 views with explicit sample-file pruning, immutable-source manifests, checksum verification/relocation and opt-in materialized storage. Reject nonempty import destinations.
 - Reuse validated position/window/region summaries and shared raw-to-position caches. Preserve prior versions; track managed dependency staleness and expose `get_mod_run_status()`.
 - Resume statistical locus batches, durable parallel workers and transactional global correction after interruption. Commit results with job markers; retain previous output until success.

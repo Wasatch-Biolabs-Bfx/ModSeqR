@@ -32,8 +32,7 @@
 #' @param unmod_label Label used to name unmodified columns (default \code{"c"} yielding
 #'   \code{c_counts} and \code{c_frac}).
 #' @param min_num_calls Minimum total calls required at a position to be written (default \code{1}).
-#' @param batch_size Ignored. Kept for backward compatibility. The function now
-#'   commits one sample/chromosome partition at a time.
+#' @param batch_size Genomic bases per preparation/checkpoint block; NULL uses configure_mod_resources().
 #' @param overwrite Permit atomic replacement of an existing output after success.
 #'   Previous data are retained under a versioned name. FALSE rejects replacement.
 #'
@@ -128,6 +127,7 @@ summarize_mod_positions <- function(
       stop(nm, " must be NULL or a nonempty character vector.")
     }
   }
+  block_bp <- .window_integer(batch_size %||% .mod_block_bp(), "batch_size")
   min_num_calls <- .window_integer(min_num_calls, "min_num_calls")
   cnt <- .build_pos_count_sql(unmod_code, unmod_label, .parse_mod_specs(mod_code))
   labels <- cnt$labels_all
@@ -136,8 +136,9 @@ summarize_mod_positions <- function(
     mod_db, "positions", input_table, output_table,
     list(
       chrs = sort(chrs), samples = sort(samples), mod_code = mod_code, unmod_code = unmod_code,
-      unmod_label = unmod_label, min_num_calls = min_num_calls
-    ), resume, reuse, overwrite
+      unmod_label = unmod_label, min_num_calls = min_num_calls, block_bp = block_bp
+    ), resume, reuse, overwrite,
+    signature = .mod_scoped_signature(con, input_table, samples)
   )
   if (run$reused) {
     message("Reusing positions: ", output_table)
@@ -149,7 +150,7 @@ summarize_mod_positions <- function(
     if (!is.null(samples)) where <- paste0(where, " AND sample_name IN (", paste(qs(samples), collapse = ","), ")")
     if (!is.null(chrs)) where <- paste0(where, " AND chrom IN (", paste(qs(chrs), collapse = ","), ")")
     src <- paste("SELECT * FROM", qi(input_table), "WHERE", where)
-    parts <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT sample_name::VARCHAR sample_name, chrom::VARCHAR chrom FROM (", src, ") s ORDER BY 1,2"))
+    parts <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT sample_name::VARCHAR sample_name, chrom::VARCHAR chrom, FLOOR(start/", .window_num(block_bp), ") AS block FROM (", src, ") s ORDER BY 1,2,3"))
     fields <- paste(paste0(qi(paste0(labels, "_counts")), " BIGINT, ", qi(paste0(labels, "_frac")), " DOUBLE"), collapse = ",")
     DBI::dbExecute(con, paste0(
       "CREATE TABLE IF NOT EXISTS ", qi(run$result_table),
@@ -163,13 +164,15 @@ summarize_mod_positions <- function(
       unit <- .window_signature(as.list(parts[i, ]))
       if (.mod_job_done(con, run$run_id, unit)) next
       message("Positions: ", parts$sample_name[i], ", ", parts$chrom[i], " (", i, "/", nrow(parts), ")")
+      .mod_resource_guard()
       DBI::dbWithTransaction(con, {
         DBI::dbExecute(con, sprintf(
           "INSERT INTO %s (%s) WITH agg AS (
           SELECT sample_name,chrom,start,COUNT(*) num_calls,%s FROM (%s) s
-          WHERE sample_name=%s AND chrom=%s GROUP BY sample_name,chrom,start HAVING COUNT(*) >= %s)
-          SELECT sample_name,chrom,start,start+1,num_calls,%s,%s FROM agg",
+          WHERE sample_name=%s AND chrom=%s AND start >= %s AND start < %s GROUP BY sample_name,chrom,start HAVING COUNT(*) >= %s)
+          SELECT sample_name,chrom,start,start+1,num_calls,%s,%s FROM agg ORDER BY start",
           qi(run$result_table), outcols, cnt$select_counts_pos, src, qs(parts$sample_name[i]), qs(parts$chrom[i]),
+          .window_num(parts$block[i] * block_bp), .window_num((parts$block[i] + 1) * block_bp),
           .window_num(min_num_calls), counts, fractions
         ))
         .mod_job_finish(con, run$run_id, unit)
@@ -184,12 +187,28 @@ summarize_mod_positions <- function(
   invisible(mod_db)
 }
 
+# Source manifests let unchanged samples retain their summaries after cohort additions.
+.mod_scoped_signature <- function(con, input_table, samples = NULL) {
+  if (identical(input_table, "calls") && !is.null(samples) && DBI::dbExistsTable(con, "_modseqr_sources") && .mod_canonical_sources(con)) {
+    .mod_assert_sources(con)
+    return(.window_signature(list(DBI::dbGetQuery(con, paste0("SELECT sample_name,checksum FROM _modseqr_sources WHERE sample_name IN (", paste(.mod_qs(con, samples), collapse = ","), ") ORDER BY sample_name,checksum")), DBI::dbReadTable(con, "_modseqr_source_settings")[c("storage", "projection", "filter_sql")])))
+  }
+  .mod_input_signature(con, input_table)
+}
 .mod_cached_positions <- function(mod_db, input_table, mod_code, unmod_code, unmod_label, chrs = NULL, samples = NULL) {
   con <- .get_con(mod_db)
-  key <- .mod_key(con, list(input_table, .mod_input_signature(con, input_table), mod_code, unmod_code, unmod_label, sort(chrs), sort(samples)))
-  name <- paste0("cache_positions_", key)
-  summarize_mod_positions(mod_db,
-    input_table = input_table, output_table = name, chrs = chrs, samples = samples,
-    mod_code = mod_code, unmod_code = unmod_code, unmod_label = unmod_label, reuse = TRUE
-  )
+  if (is.null(samples)) samples <- DBI::dbGetQuery(con, paste("SELECT DISTINCT sample_name FROM", .mod_qi(con, input_table), "WHERE sample_name IS NOT NULL ORDER BY sample_name"))$sample_name
+  if (!length(samples)) stop("No samples to summarize.")
+  tables <- vapply(samples, function(sample) {
+    key <- .mod_key(con, list(input_table, .mod_scoped_signature(con, input_table, sample), mod_code, unmod_code, unmod_label, sort(chrs), sample))
+    name <- paste0("cache_positions_", key)
+    summarize_mod_positions(mod_db, input_table = input_table, output_table = name, chrs = chrs, samples = sample, mod_code = mod_code, unmod_code = unmod_code, unmod_label = unmod_label, reuse = TRUE)
+    name
+  }, character(1))
+  name <- paste0("cache_position_union_", .mod_key(con, sort(tables)))
+  DBI::dbExecute(con, paste("CREATE OR REPLACE VIEW", .mod_qi(con, name), "AS", paste(paste("SELECT * FROM", .mod_qi(con, tables)), collapse = " UNION ALL ")))
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS _modseqr_cache_views (view_name VARCHAR,input_table VARCHAR,PRIMARY KEY(view_name,input_table))")
+  for (t in tables) DBI::dbExecute(con, paste0("INSERT INTO _modseqr_cache_views VALUES (", .mod_qs(con, name), ",", .mod_qs(con, t), ") ON CONFLICT DO NOTHING"))
+  mod_db$current_table <- name
+  invisible(mod_db)
 }

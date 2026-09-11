@@ -20,7 +20,12 @@ calc_mod_diff(
   overwrite = TRUE,
   call_type = NULL,
   loci_per_batch = 1000L,
-  resume = TRUE
+  resume = TRUE,
+  metadata = NULL,
+  design = ~exp_group,
+  contrast = "exp_groupcase",
+  subject = NULL,
+  subject_effect = c("fixed", "random")
 )
 }
 \arguments{
@@ -104,6 +109,16 @@ for input with one row per sample/locus. One locus is never split by sample.}
 
 \item{resume}{Resume a matching interrupted run. Changed inputs or parameters
 require a new output name or resume=FALSE. Recovery data live beside the database.}
+
+\item{metadata}{Optional sample metadata for covariate/subject models; see calc_mod_model().}
+
+\item{design}{One-sided fixed-effect formula; default ~exp_group.}
+
+\item{contrast}{Coefficient name or named numeric contrast for design-aware models.}
+
+\item{subject}{Optional metadata column identifying subjects.}
+
+\item{subject_effect}{Fixed subject effects or random intercepts.}
 }
 \value{
 Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
@@ -123,12 +138,15 @@ batch. Chromosome staging, sorting and global BH correction may spill under
 the connection memory limit. R buffers and worker overhead are additional
 memory consumers. Committed locus batches survive interruption. Parallel workers
 retain input Parquet and worker databases beside the main database until success.
-Restart reconstructs staging for an unfinished chromosome but skips completed fits.
+Restart reconstructs staging for unfinished genomic blocks but skips completed fits.
 Global correction commits as a separate phase before atomic publication.
 
 The log_reg method computes the binomial likelihood-ratio test directly from
 grouped counts for an intercept-plus-group model, without iterative GLM fits.
-It does not support covariates or model biological overdispersion.
+With no design metadata it models neither covariates nor biological overdispersion.
+Metadata, a non-default design, subjects or calc_type='ebayes' dispatch to
+calc_mod_model(), whose covariate models use Wald contrasts and whose empirical-Bayes
+mode moderates Gaussian log-odds variances. Both paths use the bounded worker scheduler.
 The beta_bin method fits complete locus batches in C++ using analytical
 derivatives and R's L-BFGS-B optimizer. Its fit_status is ok, boundary, constant,
 invalid_counts, missing_group, nonconverged or non_nested. Failed fits have
@@ -140,13 +158,15 @@ BH correction is performed globally, after the batches have been combined.
 \examples{
 \dontrun{
 # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
+mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
 
- # Get methylation statistics for the 'positions' input table without plotting
- calc_mod_diff(mod_db = mod_db,
-               input_table = "positions",
-               cases = c("Blood1_chr21", "Blood2_chr21", "Blood3_chr21"),
-               controls = c("Sperm1_chr21", "Sperm2_chr21", "Sperm3_chr21")))
+# Get methylation statistics for the 'positions' input table without plotting
+calc_mod_diff(
+  mod_db = mod_db,
+  input_table = "positions",
+  cases = c("Blood1_chr21", "Blood2_chr21", "Blood3_chr21"),
+  controls = c("Sperm1_chr21", "Sperm2_chr21", "Sperm3_chr21")
+)
 }
 
 }

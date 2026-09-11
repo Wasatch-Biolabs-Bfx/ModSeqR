@@ -14,6 +14,8 @@
   in_dat <- dplyr::mutate(in_dat, dplyr::across(
     dplyr::any_of(c("sample_name", "chrom", "region_name", "exp_group")), as.character
   ))
+  # Coverage is a filtering helper, never part of the genomic locus identity.
+  in_dat <- dplyr::select(in_dat, -dplyr::any_of("cov_per_site"))
   group_vars <- setdiff(colnames(in_dat), c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites"))
   qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
   has_chrom <- "chrom" %in% group_vars
@@ -28,49 +30,63 @@
     partition <- .window_signature(list(chrom = chr))
     if (.mod_job_done(con, checkpoint, partition)) next
     slice <- if (!has_chrom) in_dat else if (is.na(chr)) dplyr::filter(in_dat, is.na(chrom)) else dplyr::filter(in_dat, chrom == chr)
-    src <- as.character(dbplyr::sql_render(slice))
-    gv <- paste(qi(group_vars), collapse = ", ")
-    DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT *, ROW_NUMBER() OVER (ORDER BY %s) AS _batch_id
+    chromosome_slice <- slice
+    block_bp <- .mod_block_bp()
+    has_start <- "start" %in% group_vars
+    blocks <- if (has_start) DBI::dbGetQuery(con, paste0("SELECT DISTINCT FLOOR(start/", .window_num(block_bp), ") block FROM (", dbplyr::sql_render(slice), ") s ORDER BY block"))$block else NA_real_
+    for (block in blocks) {
+      slice <- if (!has_start) {
+        chromosome_slice
+      } else if (is.na(block)) {
+        dplyr::filter(chromosome_slice, is.na(start))
+      } else {
+        dplyr::filter(chromosome_slice, start >= !!(block * block_bp), start < !!((block + 1) * block_bp))
+      }
+      src <- as.character(dbplyr::sql_render(slice))
+      gv <- paste(qi(group_vars), collapse = ", ")
+      DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT *, ROW_NUMBER() OVER (ORDER BY %s) AS _batch_id
       FROM (SELECT DISTINCT %s FROM (%s) s) k", keys, gv, gv, src))
-    total <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) AS n FROM", keys))$n
-    if (!total) next
-    predicate <- paste(paste0("s.", qi(group_vars), " IS NOT DISTINCT FROM k.", qi(group_vars)), collapse = " AND ")
-    # Cluster a disk-backed chromosome input once. Re-evaluating the source
-    # for each small batch would otherwise rescan a large cohort repeatedly.
-    DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT s.*, k._batch_id
+      total <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) AS n FROM", keys))$n
+      if (!total) next
+      predicate <- paste(paste0("s.", qi(group_vars), " IS NOT DISTINCT FROM k.", qi(group_vars)), collapse = " AND ")
+      # Cluster a disk-backed chromosome input once. Re-evaluating the source
+      # for each small batch would otherwise rescan a large cohort repeatedly.
+      DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT s.*, k._batch_id
       FROM (%s) s JOIN %s k ON %s ORDER BY k._batch_id", data_table, src, keys, predicate))
-    n_samples <- DBI::dbGetQuery(con, paste("SELECT COUNT(DISTINCT sample_name) AS n FROM", data_table))$n
-    batch_loci <- min(loci_per_batch, max(1, floor(250000 / max(1, n_samples))))
-    last_message <- Sys.time()
-    for (lo in seq(1, total, by = batch_loci)) {
-      unit <- .window_signature(list(chrom = chr, lo = lo, batch_loci = batch_loci))
-      if (.mod_job_done(con, checkpoint, unit)) next
-      query <- sprintf(
-        "SELECT * EXCLUDE (_batch_id) FROM %s WHERE _batch_id >= %s AND _batch_id < %s",
-        data_table, .window_num(lo), .window_num(lo + batch_loci)
-      )
-      res <- per_chrom_fun(dplyr::tbl(con, dplyr::sql(query)), group_vars)
-      DBI::dbWithTransaction(con, {
-        if (inherits(res, "tbl_lazy")) {
-          res <- dplyr::rename_with(res, ~ gsub("^mod", mod_type, .x))
-          select <- as.character(dbplyr::sql_render(res))
-          sql <- if (wrote_any) sprintf("INSERT INTO %s %s", qi(out_table), select) else sprintf("CREATE TABLE %s AS %s", qi(out_table), select)
-          DBI::dbExecute(con, sql)
-        } else {
-          if (is.null(res) || !nrow(res)) {
-            .mod_job_finish(con, checkpoint, unit)
-          } else {
+      n_samples <- DBI::dbGetQuery(con, paste("SELECT COUNT(DISTINCT sample_name) AS n FROM", data_table))$n
+      batch_loci <- min(loci_per_batch, max(1, floor(min(250000, .mod_buffer_rows(length(colnames(in_dat)))) / max(1, n_samples))))
+      last_message <- Sys.time()
+      for (lo in seq(1, total, by = batch_loci)) {
+        unit <- .window_signature(list(chrom = chr, block = block, lo = lo, batch_loci = batch_loci))
+        if (.mod_job_done(con, checkpoint, unit)) next
+        query <- sprintf(
+          "SELECT * EXCLUDE (_batch_id) FROM %s WHERE _batch_id >= %s AND _batch_id < %s",
+          data_table, .window_num(lo), .window_num(lo + batch_loci)
+        )
+        .mod_resource_guard()
+        res <- per_chrom_fun(dplyr::tbl(con, dplyr::sql(query)), group_vars)
+        DBI::dbWithTransaction(con, {
+          if (inherits(res, "tbl_lazy")) {
             res <- dplyr::rename_with(res, ~ gsub("^mod", mod_type, .x))
-            DBI::dbWriteTable(con, out_table, as.data.frame(res), append = wrote_any)
+            select <- as.character(dbplyr::sql_render(res))
+            sql <- if (wrote_any) sprintf("INSERT INTO %s %s", qi(out_table), select) else sprintf("CREATE TABLE %s AS %s", qi(out_table), select)
+            DBI::dbExecute(con, sql)
+          } else {
+            if (is.null(res) || !nrow(res)) {
+              .mod_job_finish(con, checkpoint, unit)
+            } else {
+              res <- dplyr::rename_with(res, ~ gsub("^mod", mod_type, .x))
+              DBI::dbWriteTable(con, out_table, as.data.frame(res), append = wrote_any)
+            }
           }
+          .mod_job_finish(con, checkpoint, unit)
+        })
+        wrote_any <- DBI::dbExistsTable(con, out_table)
+        .mod_batch_completed(checkpoint, unit)
+        if (as.numeric(difftime(Sys.time(), last_message, units = "secs")) >= 30) {
+          message("  Differential tests: ", chr, ", ", min(lo + batch_loci - 1, total), "/", total, " loci")
+          last_message <- Sys.time()
         }
-        .mod_job_finish(con, checkpoint, unit)
-      })
-      wrote_any <- DBI::dbExistsTable(con, out_table)
-      .mod_batch_completed(checkpoint, unit)
-      if (as.numeric(difftime(Sys.time(), last_message, units = "secs")) >= 30) {
-        message("  Differential tests: ", chr, ", ", min(lo + batch_loci - 1, total), "/", total, " loci")
-        last_message <- Sys.time()
       }
     }
     .mod_job_finish(con, checkpoint, partition)
@@ -90,19 +106,22 @@
 
 .calc_diff_stream_parallel <- function(mod_db, input_table, mod_counts_col, cases, controls,
                                        min_sites, min_cov_sample, min_cov_group, con, out_table,
-                                       mod_type, calc_type, n_cores, loci_per_batch = 1000L, checkpoint = NULL) {
+                                       mod_type, calc_type, n_cores, loci_per_batch = 1000L, checkpoint = NULL, model_spec = NULL) {
   n_cores <- .window_integer(n_cores, "n_cores", 1024)
   in_dat <- .build_diff_in_dat(
     con, input_table, mod_counts_col, cases, controls,
     min_sites, min_cov_sample, min_cov_group
   )
+  model_fun <- if (is.null(model_spec)) .diff_r_method(calc_type) else function(s, gv) .mod_model_batch(s, gv, model_spec)
   if (!"chrom" %in% colnames(in_dat)) {
-    .calc_diff_stream_by_chrom(in_dat, con, out_table, mod_type, .diff_r_method(calc_type), loci_per_batch, checkpoint = if (is.null(checkpoint)) NULL else checkpoint$run_id)
+    .calc_diff_stream_by_chrom(in_dat, con, out_table, mod_type, model_fun, loci_per_batch, checkpoint = if (is.null(checkpoint)) NULL else checkpoint$run_id)
     return(invisible(con))
   }
   chroms <- sort(as.character(dplyr::pull(dplyr::distinct(in_dat, chrom), chrom)))
   if (!length(chroms)) stop("No chromosomes to test.")
-  workers <- min(n_cores, length(chroms))
+  resource <- .mod_resource_config()
+  runtime_workers <- max(1, floor(resource$total_bytes * (1 - resource$engine_fraction) / (resource$r_mb * 1e6 + 256e6)) - 1)
+  workers <- min(n_cores, length(chroms), runtime_workers)
   settings <- DBI::dbGetQuery(con, "SELECT current_setting('memory_limit') AS memory, current_setting('temp_directory') AS scratch")
   # Split the existing engine allowance across parent and workers. R buffers
   # are separate; they are constrained by loci_per_batch and sample count.
@@ -119,15 +138,7 @@
   dir.create(file.path(export_dir, "input"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(export_dir, "results"), showWarnings = FALSE)
   if (is.null(checkpoint)) on.exit(unlink(export_dir, recursive = TRUE), add = TRUE)
-  marker <- file.path(export_dir, "input-ready")
-  if (!file.exists(marker)) {
-    unlink(file.path(export_dir, "input"), recursive = TRUE)
-    DBI::dbExecute(con, sprintf(
-      "COPY (%s) TO %s (FORMAT parquet, PARTITION_BY (chrom))",
-      as.character(dbplyr::sql_render(in_dat)), qs(file.path(export_dir, "input"))
-    ))
-    file.create(marker)
-  }
+  .mod_export_worker_input(con, in_dat, export_dir, chroms)
   cl <- parallel::makeCluster(workers, outfile = "")
   on.exit(parallel::stopCluster(cl), add = TRUE, after = FALSE)
   # A namespace-scoped initialization closure can load the worker's default
@@ -139,10 +150,15 @@
   }
   environment(initialize) <- baseenv()
   parallel::clusterCall(cl, initialize, .libPaths())
+  parallel::clusterCall(cl, function(cfg) {
+    env <- get(".mod_resources", asNamespace("ModSeqR"))
+    env$config <- cfg
+    NULL
+  }, .mod_resource_config())
   results <- parallel::parLapply(cl, chroms, .calc_diff_parallel_worker,
     export_dir = export_dir, mod_type = mod_type, calc_type = calc_type,
     memory_limit = paste0(worker_mb, "MB"), loci_per_batch = loci_per_batch,
-    input_columns = colnames(in_dat), durable = !is.null(checkpoint),
+    input_columns = colnames(in_dat), durable = !is.null(checkpoint), model_spec = model_spec,
     worker_ids = setNames(vapply(chroms, function(chr) .mod_key(con, chr), character(1)), chroms)
   )
   wrote <- DBI::dbExistsTable(con, out_table)
@@ -167,13 +183,13 @@
 
 .calc_diff_parallel_worker <- function(chrom, export_dir, mod_type, calc_type,
                                        memory_limit = "256MB", loci_per_batch = 1000L,
-                                       input_columns = NULL, durable = FALSE, worker_ids = NULL) {
+                                       input_columns = NULL, durable = FALSE, worker_ids = NULL, model_spec = NULL) {
   scratch <- tempfile("worker_", tmpdir = export_dir)
   dir.create(scratch)
   worker_file <- if (durable) file.path(export_dir, paste0("worker_", worker_ids[[chrom]], ".duckdb")) else ":memory:"
   wcon <- DBI::dbConnect(duckdb::duckdb(worker_file, config = list(
     memory_limit = memory_limit,
-    threads = "1", temp_directory = scratch, preserve_insertion_order = "false"
+    threads = "1", temp_directory = scratch, max_temp_directory_size = .mod_resource_config()$spill_limit, preserve_insertion_order = "false"
   )))
   on.exit(DBI::dbDisconnect(wcon, shutdown = TRUE), add = TRUE)
   glob <- file.path(export_dir, "input", "**", "*.parquet")
@@ -186,7 +202,7 @@
   # serial input ordering so both execution modes publish the same schema.
   if (!is.null(input_columns)) input <- dplyr::select(input, dplyr::all_of(input_columns))
   .calc_diff_stream_by_chrom(input, wcon, "result", mod_type,
-    .diff_r_method(calc_type), loci_per_batch,
+    if (is.null(model_spec)) .diff_r_method(calc_type) else function(s, gv) .mod_model_batch(s, gv, model_spec), loci_per_batch,
     allow_empty = TRUE, checkpoint = if (durable) "worker" else NULL
   )
   if (!DBI::dbExistsTable(wcon, "result")) {
@@ -195,4 +211,30 @@
   path <- tempfile("result_", tmpdir = file.path(export_dir, "results"), fileext = ".parquet")
   DBI::dbExecute(wcon, sprintf("COPY result TO %s (FORMAT parquet)", DBI::dbQuoteString(wcon, path)))
   path
+}
+
+# Durable per-chromosome/block transfer, shared by all workers. Every Parquet
+# contains its chromosome column, so moving directories does not change labels.
+.mod_export_worker_input <- function(con, input, export_dir, chroms) {
+  base <- file.path(export_dir, "input")
+  dir.create(base, recursive = TRUE, showWarnings = FALSE)
+  bp <- .mod_block_bp()
+  has_start <- "start" %in% colnames(input)
+  for (chr in chroms) {
+    slice <- dplyr::filter(input, chrom == chr)
+    blocks <- if (has_start) DBI::dbGetQuery(con, paste0("SELECT DISTINCT FLOOR(start/", bp, ") block FROM (", dbplyr::sql_render(slice), ") s ORDER BY block"))$block else NA_real_
+    directory <- file.path(base, .mod_key(con, chr))
+    dir.create(directory, showWarnings = FALSE)
+    for (block in blocks) {
+      data <- if (!has_start) slice else if (is.na(block)) dplyr::filter(slice, is.na(start)) else dplyr::filter(slice, start >= !!(block * bp), start < !!((block + 1) * bp))
+      path <- file.path(directory, paste0(if (is.na(block)) "missing" else .window_num(block), ".parquet"))
+      marker <- paste0(path, ".ready")
+      if (file.exists(marker) && file.exists(path) && identical(readLines(marker, warn = FALSE), unname(tools::md5sum(path)))) next
+      if (file.exists(path)) unlink(path)
+      .mod_resource_guard()
+      DBI::dbExecute(con, paste0("COPY (", dbplyr::sql_render(data), if (has_start) " ORDER BY start" else "", ") TO ", .mod_qs(con, path), " (FORMAT parquet,ROW_GROUP_SIZE 32768)"))
+      writeLines(unname(tools::md5sum(path)), marker)
+      message("Statistical input: ", chr, ", block ", if (is.na(block)) "all" else block, " ready")
+    }
+  }
 }

@@ -14,7 +14,8 @@ run_mod_qc(
   max_loci = 10000,
   memory_mb = 256,
   seed = 1,
-  missing = c("mean", "complete")
+  missing = c("mean", "complete"),
+  mode = c("panel", "exact")
 )
 }
 \arguments{
@@ -40,6 +41,8 @@ for large cohorts. Includes conservative buffer estimates, not a process RSS cap
 \item{seed}{Finite seed for deterministic SQL locus selection; default 1.}
 
 \item{missing}{PCA missing-value policy: mean (default) or complete.}
+
+\item{mode}{Panel (default) or exact all-locus correlation/PCA.}
 }
 \value{
 Invisibly, mod_db with last_result containing coverage, modification,

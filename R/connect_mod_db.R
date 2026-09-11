@@ -47,8 +47,9 @@
 #'
 #' # Connect with explicit resource caps
 #' mod_db <- connect_mod_db("my_analysis.mod.db",
-#'                           memory_limit = "32GB",
-#'                           threads      = 8)
+#'   memory_limit = "32GB",
+#'   threads      = 8
+#' )
 #'
 #' # Attempting a duplicate connection raises a clear error
 #' mod_db2 <- connect_mod_db("my_analysis.mod.db")
@@ -61,25 +62,30 @@
 #'
 #' # Pipe a full analysis on an existing database
 #' mod_db <- connect_mod_db("my_analysis.mod.db") |>
-#'   summarize_mod_windows()                      |>
-#'   calc_mod_diff(cases = c("caseA", "caseB"),
-#'                 controls = c("ctrlA", "ctrlB"))
+#'   summarize_mod_windows() |>
+#'   calc_mod_diff(
+#'     cases = c("caseA", "caseB"),
+#'     controls = c("ctrlA", "ctrlB")
+#'   )
 #' }
 connect_mod_db <- function(db_path,
-                            memory_limit = NULL,
-                            temp_dir     = NULL,
-                            threads      = NULL)
-{
+                           memory_limit = NULL,
+                           temp_dir = NULL,
+                           threads = NULL) {
   if (!grepl("\\.mod\\.db$", db_path)) db_path <- paste0(db_path, ".mod.db")
   if (!file.exists(db_path)) stop("Database file not found: ", db_path)
 
   db_key <- normalizePath(db_path, mustWork = TRUE)
   .check_not_connected(db_key)
 
-  mod_db <- .make_mod_db_skeleton(db_path,
-                                   list(memory_limit = memory_limit,
-                                        temp_dir     = temp_dir,
-                                        threads      = threads))
+  mod_db <- .make_mod_db_skeleton(
+    db_path,
+    list(
+      memory_limit = memory_limit,
+      temp_dir = temp_dir,
+      threads = threads
+    )
+  )
   .open_persistent_connection(mod_db, db_key)
   mod_db
 }
@@ -111,15 +117,17 @@ connect_mod_db <- function(db_path,
 #' # Reconnect when needed
 #' mod_db <- connect_mod_db("my_analysis.mod.db")
 #' }
-disconnect_mod_db <- function(mod_db)
-{
+disconnect_mod_db <- function(mod_db) {
   env <- mod_db$.conn_env
-  if (!is.null(env$con) && DBI::dbIsValid(env$con))
+  if (!is.null(env$con) && DBI::dbIsValid(env$con)) {
     tryCatch(DBI::dbDisconnect(env$con, shutdown = TRUE), error = function(e) NULL)
+  }
   env$con <- NULL
-  if (!is.null(env$db_key))
+  if (!is.null(env$db_key)) {
     suppressWarnings(rm(list = env$db_key, envir = .active_connections))
+  }
   env$db_key <- NULL
+  .mod_rebalance_engines()
   invisible(mod_db)
 }
 
@@ -131,8 +139,8 @@ disconnect_mod_db <- function(mod_db)
 # Build a disconnected mod_db skeleton.
 # Used by connect_mod_db(), make_mod_db(), and .modhelper_connectDB().
 .make_mod_db_skeleton <- function(db_path, config) {
-  env        <- new.env(parent = emptyenv())
-  env$con    <- NULL
+  env <- new.env(parent = emptyenv())
+  env$con <- NULL
   env$db_key <- NULL
   db <- list(
     db_file       = db_path,
@@ -151,12 +159,13 @@ disconnect_mod_db <- function(mod_db)
 .open_persistent_connection <- function(mod_db, db_key) {
   cfg <- .resolve_duckdb_config(mod_db$config, mod_db$db_file)
   con <- DBI::dbConnect(duckdb::duckdb(mod_db$db_file, config = cfg),
-                        read_only = FALSE)
-  mod_db$.conn_env$con    <- con
+    read_only = FALSE
+  )
+  mod_db$.conn_env$con <- con
   mod_db$.conn_env$db_key <- db_key
   # The registry must not retain the owner environment whose finalizer closes
   # the connection. Store only the connection for duplicate detection.
-  assign(db_key, list(con = con), envir = .active_connections)
+  .mod_register_engine(con, db_key, cfg)
   mod_db$.conn_env$effective_config <- cfg
   reg.finalizer(mod_db$.conn_env, .finalizer_close_connection, onexit = TRUE)
 }
@@ -167,9 +176,12 @@ disconnect_mod_db <- function(mod_db)
 .check_not_connected <- function(db_key) {
   if (exists(db_key, envir = .active_connections, inherits = FALSE)) {
     env <- get(db_key, envir = .active_connections, inherits = FALSE)
-    if (!is.null(env$con) && DBI::dbIsValid(env$con))
-      stop("'", basename(db_key), "' already has an active connection.\n",
-           "Call disconnect_mod_db() first or let the existing object go out of scope.")
+    if (!is.null(env$con) && DBI::dbIsValid(env$con)) {
+      stop(
+        "'", basename(db_key), "' already has an active connection.\n",
+        "Call disconnect_mod_db() first or let the existing object go out of scope."
+      )
+    }
     rm(list = db_key, envir = .active_connections)
   }
 }
@@ -177,22 +189,29 @@ disconnect_mod_db <- function(mod_db)
 
 # Merge user config with auto-detected defaults.
 .resolve_duckdb_config <- function(user_cfg, db_path = NULL) {
-  caps     <- .auto_duckdb_resource_caps(0.50)
-  tmp_path <- if (is.null(db_path)) file.path(tempdir(), "modseqr_duckdb_tmp") else
+  caps <- .auto_duckdb_resource_caps(0.50)
+  tmp_path <- if (is.null(db_path)) {
+    file.path(tempdir(), "modseqr_duckdb_tmp")
+  } else {
     paste0(normalizePath(db_path, mustWork = FALSE), ".scratch")
+  }
   # Resolve the spill directory (a user-supplied temp_dir wins) and ensure it
   # exists, so pointing DuckDB at a roomier volume works without a manual mkdir.
   temp_directory <- user_cfg$temp_dir %||% tmp_path
   dir.create(temp_directory, recursive = TRUE, showWarnings = FALSE)
-  if (!dir.exists(temp_directory) || file.access(temp_directory, 2) != 0)
+  if (!dir.exists(temp_directory) || file.access(temp_directory, 2) != 0) {
     stop("Scratch directory is not writable: ", temp_directory)
+  }
   threads <- user_cfg$threads %||% caps$threads
   if (length(threads) != 1L || !is.numeric(threads) || !is.finite(threads) ||
-      threads < 1 || threads != floor(threads)) stop("threads must be a positive integer.")
+    threads < 1 || threads != floor(threads)) {
+    stop("threads must be a positive integer.")
+  }
   list(
-    memory_limit   = user_cfg$memory_limit %||% caps$memory_limit,
+    memory_limit = user_cfg$memory_limit %||% caps$memory_limit,
     temp_directory = temp_directory,
-    threads        = as.character(threads),
+    threads = as.character(threads),
+    max_temp_directory_size = .mod_resource_config()$spill_limit,
     preserve_insertion_order = "false"
   )
 }
@@ -200,15 +219,21 @@ disconnect_mod_db <- function(mod_db)
 
 # GC finalizer — errors must never surface during garbage collection.
 .finalizer_close_connection <- function(env) {
-  tryCatch({
-    if (!is.null(env$con) && DBI::dbIsValid(env$con))
-      DBI::dbDisconnect(env$con, shutdown = TRUE)
-    if (!is.null(env$db_key) && exists(env$db_key, .active_connections, inherits = FALSE) &&
-        identical(get(env$db_key, .active_connections)$con, env$con))
-      rm(list = env$db_key, envir = .active_connections)
-    env$con <- NULL
-    env$db_key <- NULL
-  }, error = function(e) NULL)
+  tryCatch(
+    {
+      if (!is.null(env$con) && DBI::dbIsValid(env$con)) {
+        DBI::dbDisconnect(env$con, shutdown = TRUE)
+      }
+      if (!is.null(env$db_key) && exists(env$db_key, .active_connections, inherits = FALSE) &&
+        identical(get(env$db_key, .active_connections)$con, env$con)) {
+        rm(list = env$db_key, envir = .active_connections)
+      }
+      env$con <- NULL
+      env$db_key <- NULL
+      .mod_rebalance_engines()
+    },
+    error = function(e) NULL
+  )
 }
 
 

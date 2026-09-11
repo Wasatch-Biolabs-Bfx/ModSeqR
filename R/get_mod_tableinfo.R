@@ -26,10 +26,11 @@
 #' @export
 
 get_mod_tableinfo <- function(mod_db,
-                              table_name)
-{
-  if (is.character(mod_db)) if (!file.exists(mod_db)) {
-    stop(paste("The database file", mod_db, "does not exist."))
+                              table_name) {
+  if (is.character(mod_db)) {
+    if (!file.exists(mod_db)) {
+      stop(paste("The database file", mod_db, "does not exist."))
+    }
   }
 
   mod_db <- .modhelper_connectDB(mod_db)
@@ -41,25 +42,29 @@ get_mod_tableinfo <- function(mod_db,
   }
 
   cat("=================================================\n",
-      "                 Table Statistics                \n",
-      "=================================================\n",
-      sep = "")
+    "                 Table Statistics                \n",
+    "=================================================\n",
+    sep = ""
+  )
 
   cat("Table:", table_name, "\n")
 
   num_records <- DBI::dbGetQuery(
-    .get_con(mod_db), paste0("SELECT COUNT(*) AS n FROM ", table_name))$n
+    .get_con(mod_db), paste0("SELECT COUNT(*) AS n FROM ", .mod_qi(.get_con(mod_db), table_name))
+  )$n
 
   cat("\nTotal Number of Records:", num_records, "\n")
 
-  col_names     <- DBI::dbListFields(.get_con(mod_db), table_name)
+  col_names <- DBI::dbListFields(.get_con(mod_db), table_name)
   sample_counts <- NULL
 
   if ("sample_name" %in% col_names) {
     sample_counts <- DBI::dbGetQuery(
       .get_con(mod_db),
-      paste0("SELECT sample_name, COUNT(*) AS n FROM ", table_name,
-             " GROUP BY sample_name ORDER BY sample_name")
+      paste0(
+        "SELECT sample_name, COUNT(*) AS n FROM ", .mod_qi(.get_con(mod_db), table_name),
+        " GROUP BY sample_name ORDER BY sample_name"
+      )
     )
     apply(sample_counts, 1, function(row) {
       cat(sprintf("  %s: %d\n", row[["sample_name"]], as.integer(row[["n"]])))

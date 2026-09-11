@@ -1,7 +1,7 @@
 #' Collapse Windows Based on Methylation Differences
 #'
 #' This function collapses significant windows in a methylation dataset by merging
-#' contiguous regions that meet the specified criteria. Can only collapse windows 
+#' contiguous regions that meet the specified criteria. Can only collapse windows
 #' once a differential modification analysis (calc_mod_diff()) has been called.
 #'
 #' @param mod_db A DuckDB database connection object or path to the database.
@@ -40,7 +40,7 @@
 #' @importFrom DBI dbConnect dbDisconnect dbExistsTable dbExecute
 #' @importFrom duckdb duckdb
 #' @importFrom glue glue
-#' 
+#'
 #' @export
 
 collapse_mod_windows <- function(mod_db,
@@ -49,8 +49,7 @@ collapse_mod_windows <- function(mod_db,
                                  max_distance = 1000,
                                  sig_cutoff = 0.05,
                                  min_diff = 0.5,
-                                 table_name = NULL)
-{
+                                 table_name = NULL) {
   if (!is.null(table_name)) {
     warning("'table_name' is deprecated; use 'output_table' instead.", call. = FALSE)
     output_table <- table_name
@@ -61,10 +60,10 @@ collapse_mod_windows <- function(mod_db,
 
   # Check required columns in input table
   .modhelper_check_cols(.get_con(mod_db), input_table, c("chrom", "start", "end", "p_adjust", "meth_diff"))
-  
+
   # Quote identifiers safely for DuckDB
   qi <- function(x) as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), x))
-  
+
   # ---- Check input table exists ----
   if (!DBI::dbExistsTable(.get_con(mod_db), input_table)) {
     stop(glue::glue(
@@ -72,7 +71,7 @@ collapse_mod_windows <- function(mod_db,
       "Please run 'calc_mod_diff()' (or equivalent) to generate a differential windows table first.\n"
     ))
   }
-  
+
   # ---- Validate required columns exist in the chosen input table ----
   cols <- DBI::dbListFields(.get_con(mod_db), input_table)
   required <- c("chrom", "start", "end", "p_adjust", "meth_diff")
@@ -86,46 +85,57 @@ collapse_mod_windows <- function(mod_db,
       ".\n"
     ))
   }
-  
+
   cat("Collapsing windows on differential analysis results from: ", input_table, "\n", sep = "")
-  
+
   # --- Build AVG(...) list dynamically based on existing columns ---
   patterns <- c("_counts_control$", "_counts_case$", "_frac_control$", "_frac_case$")
   match_cols <- cols[grepl(paste(patterns, collapse = "|"), cols)]
-  
+
   avg_exprs <- if (length(match_cols)) {
     paste0("AVG(", qi(match_cols), ") AS ", qi(paste0("avg_", match_cols)))
-  } else character(0)
-  
+  } else {
+    character(0)
+  }
+
   avg_select_sql <- if (length(avg_exprs)) {
     paste0(",\n      ", paste(avg_exprs, collapse = ",\n      "))
   } else {
     ""
   }
-  
+
   query <- glue::glue(
-    "CREATE OR REPLACE TABLE {qi(output_table)} AS
-     WITH FilteredWindows AS (
+    "WITH FilteredWindows AS (
        SELECT *
        FROM {qi(input_table)}
        WHERE {qi('p_adjust')} <= {sig_cutoff}
          AND ABS({qi('meth_diff')}) >= {min_diff}
      ),
+     DirectionChanges AS (
+       SELECT *, CASE WHEN SIGN({qi('meth_diff')}) IS DISTINCT FROM
+         SIGN(LAG({qi('meth_diff')}) OVER (PARTITION BY {qi('chrom')} ORDER BY {qi('start')},{qi('end')},{qi('meth_diff')})) THEN 1 ELSE 0 END direction_change
+       FROM FilteredWindows
+     ),
+     DirectionGroups AS (
+       SELECT *,SUM(direction_change) OVER(PARTITION BY {qi('chrom')} ORDER BY {qi('start')},{qi('end')},{qi('meth_diff')} ROWS UNBOUNDED PRECEDING) direction_group
+       FROM DirectionChanges
+     ),
+     PriorEnds AS (
+       SELECT *,MAX({qi('end')}) OVER(PARTITION BY {qi('chrom')},direction_group ORDER BY {qi('start')},{qi('end')},{qi('meth_diff')} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) previous_end
+       FROM DirectionGroups
+     ),
      NumberedWindows AS (
        SELECT *,
          CASE
-           WHEN LAG({qi('end')}) OVER w IS NULL
-                OR LAG({qi('end')}) OVER w + {max_distance} < {qi('start')}
-                OR SIGN({qi('meth_diff')}) != SIGN(LAG({qi('meth_diff')}) OVER w) THEN 1
+           WHEN previous_end IS NULL OR previous_end + {max_distance} < {qi('start')} THEN 1
            ELSE 0
          END AS new_region_flag
-       FROM FilteredWindows
-       WINDOW w AS (PARTITION BY {qi('chrom')} ORDER BY {qi('start')})
+       FROM PriorEnds
      ),
      RegionGroups AS (
        SELECT *,
          SUM(new_region_flag) OVER (
-           PARTITION BY {qi('chrom')} ORDER BY {qi('start')}
+           PARTITION BY {qi('chrom')} ORDER BY {qi('start')},{qi('end')},{qi('meth_diff')}
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ) AS region_id
        FROM NumberedWindows
@@ -141,28 +151,33 @@ collapse_mod_windows <- function(mod_db,
      GROUP BY {qi('chrom')}, region_id
      ORDER BY {qi('chrom')}, {qi('start')};"
   )
-  
-  DBI::dbExecute(.get_con(mod_db), query)
-  
+
+  mod_db <- .mod_query(mod_db, input_table, output_table, sub(";[[:space:]]*$", "", as.character(query)), kind = "collapse")
+
   end_time <- Sys.time()
   total_seconds <- as.numeric(end_time - start_time, units = "secs")
-  
+
   if (total_seconds > 60) {
-    message("Windows successfully collapsed - ", output_table, " created!",
-            "\nTime elapsed: ", round(total_seconds/60, 2), " minutes\n")
+    message(
+      "Windows successfully collapsed - ", output_table, " created!",
+      "\nTime elapsed: ", round(total_seconds / 60, 2), " minutes\n"
+    )
   } else {
-    message("Windows successfully collapsed - ", output_table, " created!",
-            "\nTime elapsed: ", round(total_seconds, 2), " seconds\n")
+    message(
+      "Windows successfully collapsed - ", output_table, " created!",
+      "\nTime elapsed: ", round(total_seconds, 2), " seconds\n"
+    )
   }
 
   cols <- DBI::dbListFields(.get_con(mod_db), output_table)
   mod_db$last_result <- if ("sample_name" %in% cols) {
-    dplyr::tbl(.get_con(mod_db), output_table) |> dplyr::count(sample_name) |> dplyr::collect()
+    dplyr::tbl(.get_con(mod_db), output_table) |>
+      dplyr::count(sample_name) |>
+      dplyr::collect()
   } else {
-    DBI::dbGetQuery(.get_con(mod_db), sprintf("SELECT COUNT(*) AS n FROM %s", output_table))$n
+    DBI::dbGetQuery(.get_con(mod_db), sprintf("SELECT COUNT(*) AS n FROM %s", qi(output_table)))$n
   }
   mod_db$current_table <- output_table
   mod_db <- .modhelper_cleanup(mod_db)
   invisible(mod_db)
 }
-

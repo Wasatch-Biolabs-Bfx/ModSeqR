@@ -18,6 +18,7 @@
 #' @param input_table Named source table; defaults to call_type. Raw calls use a
 #'   validated position cache. Correlation and PCA share one panel.
 #' @param missing PCA missing-value policy: mean (default) or complete.
+#' @param mode Panel (default) or exact all-locus correlation/PCA.
 #' @return Invisibly, mod_db with last_result containing coverage, modification,
 #'   correlation, PCA and shared panel information. Distribution statistics use
 #'   all rows by default; only correlation and PCA use the bounded locus panel.
@@ -33,7 +34,7 @@
 #' @export
 run_mod_qc <- function(
   mod_db, call_type = "positions", plot = TRUE, max_rows = NULL, value = m_frac,
-  input_table = call_type, max_loci = 10000, memory_mb = 256, seed = 1, missing = c("mean", "complete")
+  input_table = call_type, max_loci = 10000, memory_mb = 256, seed = 1, missing = c("mean", "complete"), mode = c("panel", "exact")
 ) {
   mod_db <- .modhelper_connectDB(mod_db)
   value_col <- rlang::as_name(rlang::ensym(value))
@@ -48,6 +49,14 @@ run_mod_qc <- function(
   coverage <- plot_mod_cov(mod_db, input_table, plot = plot)$last_result
   message("QC: modification distribution")
   modification <- plot_mod_modfrac(mod_db, input_table, plot = plot, value = value_col)$last_result
+  mode <- match.arg(mode)
+  if (mode == "exact") {
+    exact <- .mod_qc_exact(mod_db, input_table, value_col, memory_mb, missing)
+    correlation <- do.call(calc_mod_samplecor, list(mod_db = mod_db, input_table = input_table, value = value_col, plot = plot, mode = "exact", memory_mb = memory_mb))$last_result
+    pca <- do.call(plot_mod_pca, list(mod_db = mod_db, input_table = input_table, value = value_col, plot = plot, mode = "exact", memory_mb = memory_mb, missing = missing))$last_result
+    mod_db$last_result <- list(coverage = coverage, modification = modification, correlation = correlation, pca = pca, panel = exact[c("table", "mode", "loci")])
+    return(invisible(mod_db))
+  }
   panel <- .mod_qc_matrix(mod_db, input_table, value_col, max_loci, memory_mb, seed)
   correlation <- do.call(calc_mod_samplecor, list(mod_db = mod_db, input_table = input_table, value = value_col, plot = plot, panel = panel))$last_result
   pca <- do.call(plot_mod_pca, list(mod_db = mod_db, input_table = input_table, value = value_col, plot = plot, panel = panel, missing = missing))$last_result

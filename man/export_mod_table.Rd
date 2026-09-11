@@ -2,9 +2,20 @@
 % Please edit documentation in R/export_mod_table.R
 \name{export_mod_table}
 \alias{export_mod_table}
-\title{Export a Table from the mod Database to CSV}
+\title{Export a table to CSV or Parquet with durable partition recovery}
 \usage{
-export_mod_table(mod_db, table_name = "positions", out_path, table = NULL)
+export_mod_table(
+  mod_db,
+  table_name = "positions",
+  out_path,
+  table = NULL,
+  format = c("csv", "parquet"),
+  partition_by = NULL,
+  columns = NULL,
+  row_group_size = 131072,
+  resume = TRUE,
+  overwrite = FALSE
+)
 }
 \arguments{
 \item{mod_db}{A string. The path to the \code{.mod.db} DuckDB database.}
@@ -16,6 +27,18 @@ Default is \code{"positions"}.}
 \code{<table_name>.csv} automatically) or a full \code{.csv} file path.}
 
 \item{table}{Deprecated. Use \code{table_name} instead.}
+
+\item{format}{CSV (default) or Parquet.}
+
+\item{partition_by}{Optional column names; produces a directory with one file per combination.}
+
+\item{columns}{Optional projected columns to export.}
+
+\item{row_group_size}{Parquet row-group target, at least 2048.}
+
+\item{resume}{Resume completed partition files after checksum verification.}
+
+\item{overwrite}{Replace an existing destination after retaining a sibling previous version; default FALSE.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object (connection closed on return).
@@ -26,8 +49,9 @@ Exports a single table from a mod database to a CSV file using DuckDB's
 native \code{COPY} command (efficient; does not pull data into R).
 }
 \details{
-The function connects to the database, checks that \code{table_name} exists,
-and runs a \code{COPY ... TO} statement entirely inside DuckDB.
-If \code{out_path} does not end in \code{.csv}, the table name is appended
-as the filename.
+Exports run in DuckDB. Completed partition files have checksums and survive
+interruption. A sibling staging directory is published after all parts finish;
+existing destinations are retained under a sibling previous-version name when
+overwrite=TRUE. Single-file output has one checkpoint; partition_by enables
+finer recovery. Keep the database and sibling staging files together to resume.
 }

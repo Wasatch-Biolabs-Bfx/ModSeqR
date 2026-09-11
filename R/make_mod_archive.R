@@ -8,9 +8,11 @@
 #' @param out_path Output directory where the `.ch3` files will be written.
 #' @param short_ids Logical; default is `FALSE`, shortens `read_id` by trimming prefixes to reduce file size.
 #'
+#' @param row_group_size Maximum rows per Parquet row group; default 131072.
+#' @param rows_per_file Maximum rows per CH3 shard; default 1000000.
 #' @return (Invisibly) the path template to the output archive files.
 #' Also prints a message with timing information.
-#' 
+#'
 #' @details The input file should contain specific columns such as `read_id`, `chrom`, `ref_position`,
 #' `ref_mod_strand`, `query_kmer`, `call_prob`, `call_code`, `base_qual`, and `flag`.
 #' The function filters out unplaced '-' strand reads with position 0, adds new fields like `start` and `end`,
@@ -19,62 +21,76 @@
 #' @importFrom dplyr filter mutate select if_else rename
 #' @importFrom arrow write_dataset open_delim_dataset
 #' @importFrom rlang .data
-#' 
+#'
 #' @examples
 #' \dontrun{
 #' make_mod_archive("calls.tsv", "sample1", "output/", short_ids = FALSE)
 #' }
 #'
 #' @export
-make_mod_archive <- function(file_name, 
+make_mod_archive <- function(file_name,
                              sample_name,
                              out_path,
-                             short_ids = FALSE)
-{
+                             short_ids = FALSE, row_group_size = 131072, rows_per_file = 1000000) {
+  row_group_size <- .window_integer(row_group_size, "row_group_size")
+  rows_per_file <- .window_integer(rows_per_file, "rows_per_file")
+  if (row_group_size > rows_per_file) stop("row_group_size cannot exceed rows_per_file.")
   start_time <- Sys.time()
-  
-  stopifnot("Invalid file_name" = 
-              file.exists(file_name))
-  
+
+  stopifnot(
+    "Invalid file_name" =
+      file.exists(file_name)
+  )
+
   # Read data as arrow table
-  meth_data <- 
+  meth_data <-
     open_delim_dataset(
-      file_name, delim = "\t") |>
+      file_name,
+      delim = "\t"
+    ) |>
     rename(read_position = forward_read_position) |>
     select(
       read_id, chrom, read_position, ref_position, ref_mod_strand, read_length, query_kmer,
-      call_prob, call_code, base_qual, flag) |>
+      call_prob, call_code, base_qual, flag
+    ) |>
     filter(!(ref_mod_strand == "-" & ref_position == 0)) |>
     mutate(
-      sample_name = !!sample_name, 
-      .before = read_id) |>
+      sample_name = !!sample_name,
+      .before = read_id
+    ) |>
     mutate( # create shrot read IDs if TRUE, compresses file size.
       read_id = if_else(short_ids, gsub(".*-", "", read_id), read_id),
-      .after = sample_name) |>
+      .after = sample_name
+    ) |>
     mutate(
-      start = if_else(ref_mod_strand == "-" & query_kmer == "CG", 
-                      ref_position - 1,
-                      ref_position),
-      end = if_else(ref_mod_strand == "+" & query_kmer == "CG", 
-                    ref_position + 2,
-                    ref_position + 1),
+      start = if_else(ref_mod_strand == "-" & query_kmer == "CG",
+        ref_position - 1,
+        ref_position
+      ),
+      end = if_else(ref_mod_strand == "+" & query_kmer == "CG",
+        ref_position + 2,
+        ref_position + 1
+      ),
       .after = chrom
     ) |>
     select(-ref_mod_strand) |>
     select(-ref_position) |>
     write_dataset(
-      path = out_path, 
+      path = out_path,
       basename_template = paste0(sample_name, "-{i}.ch3"),
-      compression = "zstd"
+      compression = "zstd",
+      max_rows_per_group = row_group_size, max_rows_per_file = rows_per_file
     )
-  
+
   elapsed_time <- round(as.numeric(Sys.time() - start_time, units = "secs"))
-  
+
   # Report
-  message("Wrote calls to the ", 
-          sample_name, " file in ", out_path, 
-          " (", elapsed_time, " secs)")
-  
+  message(
+    "Wrote calls to the ",
+    sample_name, " file in ", out_path,
+    " (", elapsed_time, " secs)"
+  )
+
   # Return archive file name for piping/assignment only
   invisible(paste0(out_path, "/", sample_name, "-{i}.ch3"))
 }

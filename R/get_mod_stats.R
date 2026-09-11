@@ -75,13 +75,17 @@ get_mod_stats <- function(
   )
   con <- DBI::dbConnect(duckdb::duckdb(config = cfg))
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  engine_key <- basename(tempfile("private_engine_"))
+  .mod_register_engine(con, engine_key, cfg)
+  on.exit(.mod_release_engine(engine_key), add = TRUE)
   src <- paste0("read_parquet(", .mod_qs(con, normalizePath(ch3_file)), ")")
   summary <- DBI::dbGetQuery(con, sprintf(
-    "SELECT COUNT(*) n,COUNT(DISTINCT read_id) reads,
+    "SELECT COUNT(*) n,
     AVG(read_length) avg_length,COUNT(*) FILTER (WHERE call_prob >= %s) confident,
     COUNT(*) FILTER (WHERE base_qual >= %s) quality FROM %s",
     .window_num(call_prob_threshold), .window_num(base_qual_threshold), src
   ))
+  summary$reads <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) n FROM (SELECT DISTINCT read_id FROM", src, "WHERE read_id IS NOT NULL) ids"))$n
   thresholds <- paste0("COUNT(*) FILTER (WHERE n >= ", vapply(min_reads, .window_num, character(1)), ") AS v", seq_along(min_reads))
   coverage <- DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) total,%s FROM
     (SELECT chrom,start,COUNT(*) n FROM %s GROUP BY chrom,start) s", paste(thresholds, collapse = ","), src))

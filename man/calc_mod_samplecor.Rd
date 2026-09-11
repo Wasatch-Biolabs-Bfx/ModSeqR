@@ -18,7 +18,8 @@ calc_mod_samplecor(
   max_loci = 10000,
   memory_mb = 256,
   seed = 1,
-  panel = NULL
+  panel = NULL,
+  mode = c("panel", "exact")
 )
 }
 \arguments{
@@ -56,6 +57,8 @@ for large cohorts. Includes conservative buffer estimates, not a process RSS cap
 
 \item{panel}{Optional precomputed panel returned internally by the QC wrapper.
 A supplied panel must match input_table and value.}
+
+\item{mode}{Panel (default) or exact all-locus streaming sufficient statistics.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object with \code{last_result} set to the

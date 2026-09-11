@@ -17,7 +17,8 @@ plot_mod_pca(
   panel = NULL,
   plot = TRUE,
   missing = c("mean", "complete"),
-  components = 10
+  components = 10,
+  mode = c("panel", "exact")
 )
 }
 \arguments{
@@ -51,10 +52,12 @@ A supplied panel must match input_table and value.}
 \item{missing}{Missing-value policy: mean imputation (default) or complete loci.}
 
 \item{components}{Maximum principal component scores to retain; default 10.}
+
+\item{mode}{Panel (default) or exact all-locus streaming Gram-matrix PCA. Exact mode returns sample scores and variances, without feature loadings.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object with \code{last_result} set to a named
-  list with elements \code{pca} (the \code{prcomp} object) and \code{scores} (a data frame of
+  list with elements \code{pca} (a decomposition; exact mode omits feature loadings) and \code{scores} (a data frame of
   PC coordinates per sample). Retrieve with \code{get_mod_result(mod_db)}. Also prints the PCA
   panel size and imputation count. The result also records panel provenance and
   missing-value policy; the plot is optional.

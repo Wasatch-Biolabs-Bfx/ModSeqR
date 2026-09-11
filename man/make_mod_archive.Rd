@@ -4,7 +4,14 @@
 \alias{make_mod_archive}
 \title{Create a Compressed Methylation Call Archive (.ch3) from a calls file.}
 \usage{
-make_mod_archive(file_name, sample_name, out_path, short_ids = FALSE)
+make_mod_archive(
+  file_name,
+  sample_name,
+  out_path,
+  short_ids = FALSE,
+  row_group_size = 131072,
+  rows_per_file = 1e+06
+)
 }
 \arguments{
 \item{file_name}{Path to the input file (tab-delimited) containing methylation calls.}
@@ -14,6 +21,10 @@ make_mod_archive(file_name, sample_name, out_path, short_ids = FALSE)
 \item{out_path}{Output directory where the `.ch3` files will be written.}
 
 \item{short_ids}{Logical; default is `FALSE`, shortens `read_id` by trimming prefixes to reduce file size.}
+
+\item{row_group_size}{Maximum rows per Parquet row group; default 131072.}
+
+\item{rows_per_file}{Maximum rows per CH3 shard; default 1000000.}
 }
 \value{
 (Invisibly) the path template to the output archive files.

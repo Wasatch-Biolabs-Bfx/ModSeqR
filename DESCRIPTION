@@ -39,6 +39,7 @@ Imports:
 LinkingTo: Rcpp
 SystemRequirements: C++17
 Suggests:
+    glmmTMB,
     knitr,
     rmarkdown,
     testthat (>= 3.0.0)

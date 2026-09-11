@@ -117,13 +117,17 @@ the first time a pipeline function is called, or explicitly via
 \examples{
 \dontrun{
 # 1) Directory of CH3 files (non-recursive scan for *.ch3)
-mod_db <- make_mod_db(ch3_files = "path/to/ch3_dir",
-                       db_name   = "my_db")
+mod_db <- make_mod_db(
+  ch3_files = "path/to/ch3_dir",
+  db_name = "my_db"
+)
 
 # 2) Explicit files (auto-sample names from stems)
-mod_db <- make_mod_db(ch3_files = c("A.ch3", "B.ch3"),
-                       db_name   = "two_samples.mod.db",
-                       min_read_length = 100, min_base_qual = 10)
+mod_db <- make_mod_db(
+  ch3_files = c("A.ch3", "B.ch3"),
+  db_name = "two_samples.mod.db",
+  min_read_length = 100, min_base_qual = 10
+)
 
 # 3) Named inputs (sample_name set from names)
 mod_db <- make_mod_db(
@@ -140,7 +144,7 @@ mod_db <- make_mod_db(
 mod_db <- make_mod_db(
   ch3_files    = c(S1 = "A.ch3", S2 = "B.ch3"),
   db_name      = "chr1_chrX_only",
-  chrom        = c("chr1","chrX"),
+  chrom        = c("chr1", "chrX"),
   memory_limit = "32GB",
   threads      = 8
 )

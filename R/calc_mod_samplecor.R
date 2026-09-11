@@ -32,6 +32,7 @@
 #' @param memory_mb R matrix planning allowance in MB; lowers the locus limit
 #'   for large cohorts. Includes conservative buffer estimates, not a process RSS cap.
 #' @param seed Finite seed for deterministic SQL locus selection; default 1.
+#' @param mode Panel (default) or exact all-locus streaming sufficient statistics.
 #' @return Invisibly returns the \code{"mod_db"} object with \code{last_result} set to the
 #'   numeric correlation \code{matrix}. Retrieve it with \code{get_mod_result(mod_db)} or
 #'   \code{mod_db$last_result}. Also prints the matrix and (optionally) a ggplot heatmap.
@@ -57,15 +58,21 @@
 calc_mod_samplecor <- function(
   mod_db, input_table = "positions", value = mh_frac, agg_fun = mean,
   plot = TRUE, save_path = NULL, plot_sample_order = NULL, plot_title = "Sample Correlation Matrix",
-  max_rows = NULL, call_type = NULL, max_loci = 10000, memory_mb = 256, seed = 1, panel = NULL
+  max_rows = NULL, call_type = NULL, max_loci = 10000, memory_mb = 256, seed = 1, panel = NULL, mode = c("panel", "exact")
 ) {
   if (!is.null(call_type)) input_table <- call_type
   if (!is.null(max_rows)) max_loci <- max_rows
   mod_db <- .modhelper_connectDB(mod_db)
   value_col <- rlang::as_name(rlang::ensym(value))
+  mode <- match.arg(mode)
+  if (mode == "exact") {
+    if (!identical(agg_fun, mean)) stop("Exact correlation currently requires agg_fun=mean.")
+    exact <- .mod_qc_exact(mod_db, input_table, value_col, memory_mb)
+    panel <- list(matrix = matrix(numeric(), 0, nrow(exact$correlation)), input_table = input_table, value = value_col, table = exact$table, seed = NA)
+  }
   if (is.null(panel)) panel <- .mod_qc_matrix(mod_db, input_table, value_col, max_loci, memory_mb, seed, agg_fun)
   if (panel$input_table != input_table || panel$value != value_col) stop("QC panel input/value does not match.")
-  correlation_matrix <- stats::cor(panel$matrix, use = "pairwise.complete.obs")
+  correlation_matrix <- if (mode == "exact") exact$correlation else stats::cor(panel$matrix, use = "pairwise.complete.obs")
   print(correlation_matrix[seq_len(min(6, nrow(correlation_matrix))), seq_len(min(6, ncol(correlation_matrix))), drop = FALSE])
   if (plot) {
     data <- as.data.frame(as.table(correlation_matrix), stringsAsFactors = FALSE)
@@ -78,7 +85,7 @@ calc_mod_samplecor <- function(
       ggplot2::geom_tile() +
       ggplot2::scale_fill_gradient2(low = "blue", mid = "white", high = "red", limits = c(-1, 1)) +
       ggplot2::theme_minimal() +
-      ggplot2::labs(title = plot_title, subtitle = paste(nrow(panel$matrix), "shared panel loci")) +
+      ggplot2::labs(title = plot_title, subtitle = paste(if (mode == "exact") exact$loci else nrow(panel$matrix), "shared QC loci")) +
       ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))
     if (ncol(panel$matrix) <= 30) p <- p + ggplot2::geom_text(ggplot2::aes(label = round(correlation, 2)))
     print(p)

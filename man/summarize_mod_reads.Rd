@@ -12,7 +12,11 @@ summarize_mod_reads(
   min_length = 100,
   min_CGs = 5,
   input_calls_table = NULL,
-  output_reads_table = NULL
+  output_reads_table = NULL,
+  resume = TRUE,
+  reuse = TRUE,
+  overwrite = TRUE,
+  read_buckets = NULL
 )
 }
 \arguments{
@@ -21,12 +25,12 @@ summarize_mod_reads(
 \item{input_table}{A string specifying the name of the input calls-format table
 to summarize. Accepts any table with the required columns. Default is
 \code{"calls"}. Required columns: \code{read_id}, \code{sample_name},
-\code{chrom}, \code{start}, \code{end}.}
+\code{chrom}, \code{start}, \code{end}, \code{read_length}, \code{call_code}.}
 
 \item{output_table}{A string specifying what the output table should be called
 in the database. Default is \code{"reads"}.}
 
-\item{regions_table}{Optional path to a CSV, TSV, or BED file specifying
+\item{regions_table}{Optional database annotation table name or path to a CSV, TSV, or BED file specifying
 genomic regions to filter reads by. Must include columns: \code{chrom},
 \code{start}, \code{end}.}
 
@@ -37,6 +41,10 @@ genomic regions to filter reads by. Must include columns: \code{chrom},
 \item{input_calls_table}{Deprecated. Use \code{input_table} instead.}
 
 \item{output_reads_table}{Deprecated. Use \code{output_table} instead.}
+
+\item{resume, reuse, overwrite}{Resume read partitions, reuse validated outputs, or replace after success.}
+
+\item{read_buckets}{Optional read-hash bucket count per sample; NULL plans automatically.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object with \code{current_table} set to
@@ -47,21 +55,25 @@ Invisibly returns the \code{"mod_db"} object with \code{current_table} set to
 This function summarizes reads from a database, filtering and processing
 the data based on a provided key table (if given). It computes statistics
 on the reads such as the number of calls, CpG positions, and fractions of
-methylation (`m`), hemi-methylation (`h`), and total calls. The function
+methylation (`m`), hydroxymethylation (`h`), and total calls. The function
 interacts with the database to generate a `reads` table.
 }
 \details{
-The function connects to the provided DuckDB database, optionally filters reads based on the key table, and then summarizes the read data. It creates a temporary table for the filtered reads (if a key table is provided) and creates a summary table called `reads` with information on the total number of calls, the positions of the first and last CG sites, and counts for different types of calls (`m`, `h`, and `-`).
+A reusable Parquet layout groups complete sample/read identities into hash
+partitions. Each output partition and completion marker commit together.
+Optional half-open annotation membership is a semi-join, so overlapping regions
+do not duplicate call rows. num_sites counts unique chromosome/start anchors,
+while total_calls counts observations. Multichromosome reads are marked.
 }
 \examples{
 \dontrun{
- # Requires an existing database and annotation file.
- mod_db <- connect_mod_db("my_data.mod.db")
- region_bed <- "islands_hg38.bed"
+# Requires an existing database and annotation file.
+mod_db <- connect_mod_db("my_data.mod.db")
+region_bed <- "islands_hg38.bed"
 
- # Summarize Reads
- summarize_mod_reads(mod_db, region_bed)
- disconnect_mod_db(mod_db)
+# Summarize Reads
+summarize_mod_reads(mod_db, regions_table = region_bed)
+disconnect_mod_db(mod_db)
 }
 
 }

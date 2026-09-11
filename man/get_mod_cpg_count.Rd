@@ -39,7 +39,7 @@ n
 
 # Using a pre-opened handle (package-internal)
 dbh <- .modhelper_connectDB("/path/to/my.mod.db")
-get_mod_cpg_count(dbh)              # prints summary, returns value invisibly
+get_mod_cpg_count(dbh) # prints summary, returns value invisibly
 }
 
 }

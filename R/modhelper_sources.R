@@ -20,6 +20,9 @@
   }, character(1))
   query <- paste(branches, collapse = " UNION ALL ")
   DBI::dbExecute(con, paste("CREATE OR REPLACE VIEW calls AS", query))
+  DBI::dbExecute(con, "ALTER TABLE _modseqr_source_settings ADD COLUMN IF NOT EXISTS view_sql VARCHAR")
+  definition <- DBI::dbGetQuery(con, "SELECT sql FROM duckdb_views() WHERE view_name='calls' AND schema_name='main' AND database_name=current_database()")$sql
+  DBI::dbExecute(con, paste("UPDATE _modseqr_source_settings SET view_sql=", .mod_qs(con, definition)))
 }
 .mod_assert_sources <- function(con, checksum = FALSE) {
   if (!DBI::dbExistsTable(con, "_modseqr_sources")) {
@@ -82,4 +85,16 @@ refresh_mod_sources <- function(mod_db, paths = NULL, accept_changes = FALSE) {
     if (changed) .mod_stale_descendants(con, "calls")
   })
   invisible(mod_db)
+}
+
+.mod_canonical_sources <- function(con) {
+  if (!DBI::dbExistsTable(con, "_modseqr_source_settings")) {
+    return(FALSE)
+  }
+  settings <- DBI::dbReadTable(con, "_modseqr_source_settings")
+  if (!"view_sql" %in% names(settings)) {
+    return(FALSE)
+  }
+  definition <- DBI::dbGetQuery(con, "SELECT sql FROM duckdb_views() WHERE view_name='calls' AND schema_name='main' AND database_name=current_database()")$sql
+  length(definition) == 1 && identical(definition, settings$view_sql)
 }

@@ -43,8 +43,9 @@ mod_db <- connect_mod_db("my_analysis.mod.db")
 
 # Connect with explicit resource caps
 mod_db <- connect_mod_db("my_analysis.mod.db",
-                          memory_limit = "32GB",
-                          threads      = 8)
+  memory_limit = "32GB",
+  threads      = 8
+)
 
 # Attempting a duplicate connection raises a clear error
 mod_db2 <- connect_mod_db("my_analysis.mod.db")
@@ -57,9 +58,11 @@ mod_db <- connect_mod_db("my_analysis.mod.db")
 
 # Pipe a full analysis on an existing database
 mod_db <- connect_mod_db("my_analysis.mod.db") |>
-  summarize_mod_windows()                      |>
-  calc_mod_diff(cases = c("caseA", "caseB"),
-                controls = c("ctrlA", "ctrlB"))
+  summarize_mod_windows() |>
+  calc_mod_diff(
+    cases = c("caseA", "caseB"),
+    controls = c("ctrlA", "ctrlB")
+  )
 }
 }
 \seealso{
