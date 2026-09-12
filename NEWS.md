@@ -1,5 +1,6 @@
 # ModSeqR 2.0.0.9000 — scalability foundation (development)
 
+- Preserve external-source manifest validation when DuckDB regroups UNION ALL views after reopening. Avoid unnecessary full-call fingerprints for new jobs while retaining verified reuse/resume compatibility with older content-signature checkpoints. Actual view edits still require full-content validation.
 - Share memory allowances across engines and workers; add genomic preparation blocks, local window prefixes and narrow global BH correction.
 - Add durable read layouts, annotation-aware read summaries, unique inside-region CpG voting, and dependency-aware named results, filter/trim blocks and partitioned CSV/Parquet exports.
 - Add explicit independent-sample adaptive discovery with CpG boundary refinement and fresh final region counts.

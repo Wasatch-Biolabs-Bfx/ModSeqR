@@ -50,6 +50,17 @@
   ))
   pending <- old[old$status %in% c("running", "failed"), , drop = FALSE]
   complete <- old[old$status %in% c("complete", "stale"), , drop = FALSE]
+  # Older versions fingerprinted all calls after DuckDB rebalanced an external
+  # UNION view on reopen. Preserve that signature for existing matching jobs;
+  # newly created jobs use the cheaper, now-stable source manifest signature.
+  candidate <- if (resume && nrow(pending)) pending[1, , drop = FALSE] else if (reuse && nrow(complete)) complete[1, , drop = FALSE] else NULL
+  if (!is.null(candidate) && identical(input_table, "calls") &&
+    candidate$parameters == parameters && candidate$kind == kind && candidate$input_table == input_table &&
+    candidate$signature != signature && .mod_is_content_signature(candidate$signature) &&
+    .mod_canonical_sources(con)) {
+    legacy <- .mod_fingerprint(con, paste("SELECT * FROM", .mod_qi(con, input_table)))
+    if (identical(candidate$signature, legacy)) signature <- legacy
+  }
   if (reuse && !(resume && nrow(pending)) && nrow(complete) && DBI::dbExistsTable(con, output_table)) {
     same <- complete$signature[1] == signature && complete$parameters[1] == parameters && complete$kind[1] == kind && complete$input_table[1] == input_table
     if (same && complete$result_signature[1] == .mod_input_signature(con, output_table)) {
@@ -90,6 +101,18 @@
   }
   run$reused <- FALSE
   run
+}
+
+# Signatures are package-owned, version-2 serialized metadata encoded as hex.
+# Malformed or unrelated records never enable the legacy compatibility path.
+.mod_is_content_signature <- function(value) {
+  if (length(value) != 1L || is.na(value) || nchar(value) > 1e6 ||
+    nchar(value) %% 2L != 0L || !grepl("^[0-9a-f]+$", value)) return(FALSE)
+  decoded <- tryCatch({
+    bytes <- substring(value, seq.int(1L, nchar(value), 2L), seq.int(2L, nchar(value), 2L))
+    unserialize(as.raw(strtoi(bytes, base = 16L)))
+  }, error = function(e) NULL)
+  is.list(decoded) && identical(names(decoded), c("schema", "rows"))
 }
 .mod_fail_run <- function(con, run) {
   try(DBI::dbExecute(con, paste0(

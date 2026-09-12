@@ -96,5 +96,90 @@ refresh_mod_sources <- function(mod_db, paths = NULL, accept_changes = FALSE) {
     return(FALSE)
   }
   definition <- DBI::dbGetQuery(con, "SELECT sql FROM duckdb_views() WHERE view_name='calls' AND schema_name='main' AND database_name=current_database()")$sql
-  length(definition) == 1 && identical(definition, settings$view_sql)
+  length(definition) == 1 && .mod_same_source_view(definition, settings$view_sql)
+}
+
+# DuckDB can rebalance a UNION ALL tree when a database is reopened. Compare
+# the ordered SELECT leaves, retaining every character inside each leaf. Only
+# redundant outer parentheses and associative UNION ALL grouping are ignored;
+# changes to filters, projections, literals or other set operations still cause
+# the caller to use a full-content fingerprint. Unsupported syntax fails closed.
+.mod_source_view_comparison_cache <- new.env(parent = emptyenv())
+.mod_same_source_view <- function(actual, expected) {
+  if (length(actual) != 1L || length(expected) != 1L || anyNA(c(actual, expected))) return(FALSE)
+  if (identical(actual, expected)) return(TRUE)
+  prefix <- "CREATE VIEW calls AS "
+  if (!startsWith(actual, prefix) || !startsWith(expected, prefix)) return(FALSE)
+  # Repeated sample caches need not reparse the same large cohort definition.
+  # Keep just one exact pair; any edit to either definition invalidates it.
+  cache <- .mod_source_view_comparison_cache
+  if (identical(actual, cache$actual) && identical(expected, cache$expected)) return(cache$result)
+  a <- .mod_union_all_leaves(substring(actual, nchar(prefix) + 1L))
+  b <- .mod_union_all_leaves(substring(expected, nchar(prefix) + 1L))
+  cache$actual <- actual
+  cache$expected <- expected
+  cache$result <- !is.null(a) && !is.null(b) && identical(a, b)
+  cache$result
+}
+
+.mod_union_all_leaves <- function(sql) {
+  sql <- trimws(sub(";[[:space:]]*$", "", sql))
+  walk <- function(s) {
+    s <- trimws(s)
+    x <- utf8ToInt(s)
+    n <- length(x)
+    if (!n) return(NULL)
+    depth <- 0L
+    quote <- 0L
+    outer_end <- NA_integer_
+    unions <- integer()
+    keyword <- utf8ToInt("UNION ALL")
+    i <- 1L
+    while (i <= n) {
+      ch <- x[i]
+      next_ch <- if (i < n) x[i + 1L] else 0L
+      if (quote != 0L) {
+        # Backslash-escaped literals need a dialect-aware parser; fall back.
+        if (ch == 92L) return(NULL)
+        if (ch == quote) {
+          if (next_ch == quote) { i <- i + 2L; next }
+          quote <- 0L
+        }
+      } else if (ch %in% c(39L, 34L)) {
+        quote <- ch
+      } else if ((ch == 45L && next_ch == 45L) || (ch == 47L && next_ch == 42L)) {
+        return(NULL)
+      } else if (ch == 40L) {
+        depth <- depth + 1L
+      } else if (ch == 41L) {
+        depth <- depth - 1L
+        if (depth < 0L) return(NULL)
+        if (depth == 0L && is.na(outer_end)) outer_end <- i
+      } else if (depth == 0L && ch == 85L && i + 8L <= n &&
+        identical(x[i:(i + 8L)], keyword)) {
+        before <- if (i > 1L) x[i - 1L] else 0L
+        after <- if (i + 9L <= n) x[i + 9L] else 0L
+        boundary <- c(0L, 9L, 10L, 13L, 32L, 40L, 41L)
+        if (before %in% boundary && after %in% boundary) {
+          unions <- c(unions, i)
+          i <- i + 8L
+        }
+      }
+      i <- i + 1L
+    }
+    if (quote != 0L || depth != 0L) return(NULL)
+    if (x[1L] == 40L && identical(outer_end, n)) {
+      return(walk(substr(s, 2L, n - 1L)))
+    }
+    if (!length(unions)) {
+      if (!startsWith(s, "SELECT ")) return(NULL)
+      return(s)
+    }
+    starts <- c(1L, unions + 9L)
+    ends <- c(unions - 1L, n)
+    leaves <- lapply(seq_along(starts), function(j) walk(substr(s, starts[j], ends[j])))
+    if (any(vapply(leaves, is.null, logical(1)))) return(NULL)
+    unlist(leaves, use.names = FALSE)
+  }
+  walk(sql)
 }
