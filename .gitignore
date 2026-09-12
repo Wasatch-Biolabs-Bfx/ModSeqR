@@ -3,3 +3,6 @@ src/*.o
 src/*.so
 src/*.dll
 src/*.dylib
+
+# Local real-data benchmarks and sample metadata
+/review/scalability/local-old-young/

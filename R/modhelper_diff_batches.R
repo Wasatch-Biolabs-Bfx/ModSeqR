@@ -34,7 +34,11 @@
     block_bp <- .mod_block_bp()
     has_start <- "start" %in% group_vars
     blocks <- if (has_start) DBI::dbGetQuery(con, paste0("SELECT DISTINCT FLOOR(start/", .window_num(block_bp), ") block FROM (", dbplyr::sql_render(slice), ") s ORDER BY block"))$block else NA_real_
+    last_message <- Sys.time()
+    completed_loci <- 0
+    block_number <- 0L
     for (block in blocks) {
+      block_number <- block_number + 1L
       slice <- if (!has_start) {
         chromosome_slice
       } else if (is.na(block)) {
@@ -55,7 +59,6 @@
       FROM (%s) s JOIN %s k ON %s ORDER BY k._batch_id", data_table, src, keys, predicate))
       n_samples <- DBI::dbGetQuery(con, paste("SELECT COUNT(DISTINCT sample_name) AS n FROM", data_table))$n
       batch_loci <- min(loci_per_batch, max(1, floor(min(250000, .mod_buffer_rows(length(colnames(in_dat)))) / max(1, n_samples))))
-      last_message <- Sys.time()
       for (lo in seq(1, total, by = batch_loci)) {
         unit <- .window_signature(list(chrom = chr, block = block, lo = lo, batch_loci = batch_loci))
         if (.mod_job_done(con, checkpoint, unit)) next
@@ -84,13 +87,16 @@
         wrote_any <- DBI::dbExistsTable(con, out_table)
         .mod_batch_completed(checkpoint, unit)
         if (as.numeric(difftime(Sys.time(), last_message, units = "secs")) >= 30) {
-          message("  Differential tests: ", chr, ", ", min(lo + batch_loci - 1, total), "/", total, " loci")
+          message("  Differential tests: ", if (is.na(chr)) "loci" else chr,
+            ", block ", block_number, "/", length(blocks),
+            "; ", completed_loci + min(lo + batch_loci - 1, total), " loci processed")
           last_message <- Sys.time()
         }
       }
+      completed_loci <- completed_loci + total
     }
     .mod_job_finish(con, checkpoint, partition)
-    message("  Differential tests: ", if (is.na(chr)) "loci" else chr, ", ", total, " loci complete")
+    message("  Differential tests: ", if (is.na(chr)) "loci" else chr, ", ", completed_loci, " loci complete")
   }
   if (!wrote_any && !allow_empty) stop("calc_mod_diff(): no loci had calls in both groups (or all were removed by filtering).")
   invisible(out_table)
