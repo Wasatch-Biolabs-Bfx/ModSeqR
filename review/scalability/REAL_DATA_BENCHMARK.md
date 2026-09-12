@@ -1,5 +1,7 @@
 # Real-data chromosome-22 qualification — 2026-09-12
 
+**Subsequent full-genome validation is complete:** the 18-donor pipeline took 151.4 minutes with peak sampled RSS 4.544 GiB. See [FULL_GENOME_BENCHMARK.md](FULL_GENOME_BENCHMARK.md) for measured results, which supersede the extrapolations below.
+
 The 18-donor pipeline completed on the user's Apple M3 computer with 24 GiB RAM. Changing genomic execution blocks from 100 kb to 10 Mb reduced the sum of position, coarse-window, logistic, beta-binomial and exact-QC timings from **1,584.305 seconds (26.4 minutes) to 84.910 seconds**, an **18.7-fold improvement**. Biological window definitions and counts were unchanged. This is a chromosome-scale qualification, not a demonstrated whole-genome or 200-vs-200 runtime.
 
 ## Input and settings
