@@ -159,18 +159,19 @@
 ## DB. NOTE: pooled => treats reads as independent observations
 ## (pseudoreplication), same caveat as fast_fisher; use for speed/screening.
 ## chi-square(1 df) p-value equals the two-sided normal p of z = sqrt(chisq).
-.calc_diff_prop_z <- function(in_dat)
+.calc_diff_prop_z <- function(in_dat, group_vars = NULL)
 {
   con        <- dbplyr::remote_con(in_dat)
-  group_vars <- setdiff(colnames(in_dat),
-                        c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites"))
+  if (is.null(group_vars)) group_vars <- .mod_diff_locus_vars(in_dat)
   qi <- .qi_fun(con)
   src_sql   <- as.character(dbplyr::sql_render(in_dat))
   gvars_sql <- qi(group_vars)
 
+  ctes <- if ("num_samples_case" %in% colnames(in_dat))
+    paste0("_locus AS (", src_sql, ")") else .frac_grp_ctes(src_sql, gvars_sql)
   sql <- glue::glue("
     WITH
-    {.frac_grp_ctes(src_sql, gvars_sql)},
+    {ctes},
     _z AS (
       SELECT *,
         (mod_counts_case + mod_counts_control) * 1.0

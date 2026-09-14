@@ -219,3 +219,24 @@ test_that("a failed differential replacement preserves prior output and custom t
   expect_true(DBI::dbExistsTable(.get_con(db), "temp_user_output"))
   expect_equal(nrow(DBI::dbReadTable(.get_con(db), "temp_user_output")), 1L)
 })
+
+test_that('large automatic and manual window batches retain integer boundaries', {
+  td <- withr::local_tempdir()
+  calls <- data.frame(sample_name='A',chrom='chr1',
+    start=c(0,99999999,100000000,100000001),call_code=c('m','-','h','m'))
+  db <- .window_db(file.path(td,'large-batch.mod.db'),calls)
+  on.exit(disconnect_mod_db(db))
+  with_mocked_bindings(.package='ModSeqR',.mod_block_bp=function() 1e8,
+    .mod_window_batch_size=function(...) 1e5, {
+      for(batch in list(NULL,1e5)) {
+        summarize_mod_windows(db,input_table='custom calls',output_table='w',
+          window_size=1000,step_size=1000,batch_size=batch,use_cache=FALSE,progress=FALSE,reuse=FALSE)
+        w <- DBI::dbGetQuery(.get_con(db),'SELECT * FROM w ORDER BY start')
+        expect_equal(w$start,c(0,99999000,100000000))
+        expect_equal(w$end,w$start+1000)
+        expect_equal(w$num_calls,c(1,1,2))
+        expect_equal(w$num_sites,c(1,1,2))
+        expect_equal(w$mh_counts,c(1,0,2))
+      }
+    })
+})

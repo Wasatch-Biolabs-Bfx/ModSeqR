@@ -27,8 +27,9 @@
     key_bytes <- .mod_row_bytes(sample[group_vars], con, data_table)
     plan <- if (kind == "beta_bin") {
       .mod_batch_plan(kind, n, 96, max(256, 4 * key_bytes), maximum = maximum)
-    } else if (kind == "log_reg") {
-      .mod_batch_plan(kind, 1, 0, 768 + 4 * key_bytes, maximum = maximum)
+    } else if (.mod_pooled_kind(kind)) {
+      fixed <- if (kind %in% c("fast_fisher", "r_fisher")) 4096 else 768
+      .mod_batch_plan(kind, 1, 0, fixed + 4 * key_bytes, maximum = maximum)
     } else if (kind == "sql") {
       .mod_batch_plan(kind, 1, 0, 64 + key_bytes, maximum = maximum)
     } else {
@@ -50,7 +51,7 @@
   ))
   # Coverage is a filtering helper, never part of the genomic locus identity.
   in_dat <- dplyr::select(in_dat, -dplyr::any_of("cov_per_site"))
-  group_vars <- setdiff(colnames(in_dat), c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites"))
+  group_vars <- .mod_diff_locus_vars(in_dat)
   qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
   has_chrom <- "chrom" %in% group_vars
   chroms <- if (has_chrom) dplyr::pull(dplyr::distinct(in_dat, chrom), chrom) else NA_character_
@@ -100,15 +101,26 @@
       }
       src <- as.character(dbplyr::sql_render(slice))
       gv <- paste(qi(group_vars), collapse = ", ")
-      DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT *, ROW_NUMBER() OVER (ORDER BY %s) AS _batch_id
-      FROM (SELECT DISTINCT %s FROM (%s) s) k", keys, gv, gv, src))
-      total <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) AS n FROM", keys))$n
-      if (!total) next
-      predicate <- paste(paste0("s.", qi(group_vars), " IS NOT DISTINCT FROM k.", qi(group_vars)), collapse = " AND ")
-      # Cluster a disk-backed chromosome input once. Re-evaluating the source
-      # for each small batch would otherwise rescan a large cohort repeatedly.
-      DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT s.*, k._batch_id
-      FROM (%s) s JOIN %s k ON %s ORDER BY k._batch_id", data_table, src, keys, predicate))
+      if (.mod_pooled_kind(kind) && !legacy) {
+        pooled <- .mod_pooled_prepare(slice, group_vars, kind)
+        # One compact row per locus before sorting or disk staging. Keep all
+        # loci in the numbering, including those later rejected by Fisher.
+        DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT *,
+          ROW_NUMBER() OVER (ORDER BY %s) AS _batch_id FROM (%s) s ORDER BY _batch_id",
+          data_table, gv, as.character(dbplyr::sql_render(pooled))))
+        total <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) n FROM", data_table))$n
+        if (!total) next
+      } else {
+        DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT *, ROW_NUMBER() OVER (ORDER BY %s) AS _batch_id
+        FROM (SELECT DISTINCT %s FROM (%s) s) k", keys, gv, gv, src))
+        total <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) AS n FROM", keys))$n
+        if (!total) next
+        predicate <- paste(paste0("s.", qi(group_vars), " IS NOT DISTINCT FROM k.", qi(group_vars)), collapse = " AND ")
+        # Cluster a disk-backed chromosome input once. Re-evaluating the source
+        # for each small batch would otherwise rescan a large cohort repeatedly.
+        DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT s.*, k._batch_id
+        FROM (%s) s JOIN %s k ON %s ORDER BY k._batch_id", data_table, src, keys, predicate))
+      }
       batch_loci <- .mod_diff_batch_loci(con, data_table, group_vars, kind, loci_per_batch,
         checkpoint, .window_signature(list(chrom = chr, block = block)), legacy, length(colnames(in_dat)))
       for (lo in seq(1, total, by = batch_loci)) {
@@ -197,7 +209,21 @@
   dir.create(file.path(export_dir, "input"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(export_dir, "results"), showWarnings = FALSE)
   if (is.null(checkpoint)) on.exit(unlink(export_dir, recursive = TRUE), add = TRUE)
-  .mod_export_worker_input(con, in_dat, export_dir, chroms)
+  # Persist transfer format before writing any partitions. Older unfinished
+  # runs keep sample rows; new pooled runs transfer compact sufficient counts.
+  format_file <- file.path(export_dir, "preparation.txt")
+  if (file.exists(format_file)) {
+    export_kind <- readLines(format_file, warn = FALSE)
+  } else {
+    existing <- list.files(file.path(export_dir, "input"), pattern = "\\.parquet$", recursive = TRUE)
+    export_kind <- if (!length(existing) && is.null(model_spec) && .mod_pooled_kind(calc_type)) calc_type else "sample"
+    pending_format <- paste0(format_file, ".partial")
+    writeLines(export_kind, pending_format)
+    if (!file.rename(pending_format, format_file)) stop("Could not publish statistical transfer format.")
+  }
+  if (length(export_kind) != 1L || !export_kind %in% c("sample", calc_type)) stop("Invalid statistical transfer format.")
+  .mod_export_worker_input(con, in_dat, export_dir, chroms,
+    prepare_kind = if (export_kind == "sample") NULL else export_kind)
   cl <- parallel::makeCluster(workers, outfile = "")
   on.exit(parallel::stopCluster(cl), add = TRUE, after = FALSE)
   previous_pids <- .mod_resource_config()$worker_pids
@@ -221,7 +247,7 @@
   results <- parallel::parLapply(cl, chroms, .calc_diff_parallel_worker,
     export_dir = export_dir, mod_type = mod_type, calc_type = calc_type,
     memory_limit = paste0(worker_mb, "MB"), loci_per_batch = loci_per_batch,
-    input_columns = colnames(in_dat), durable = !is.null(checkpoint), model_spec = model_spec,
+    input_columns = if (export_kind == "sample") colnames(in_dat) else NULL, durable = !is.null(checkpoint), model_spec = model_spec,
     worker_ids = setNames(vapply(chroms, function(chr) .mod_key(con, chr), character(1)), chroms)
   )
   wrote <- DBI::dbExistsTable(con, out_table)
@@ -278,7 +304,7 @@
 
 # Durable per-chromosome/block transfer, shared by all workers. Every Parquet
 # contains its chromosome column, so moving directories does not change labels.
-.mod_export_worker_input <- function(con, input, export_dir, chroms) {
+.mod_export_worker_input <- function(con, input, export_dir, chroms, prepare_kind = NULL) {
   base <- file.path(export_dir, "input")
   dir.create(base, recursive = TRUE, showWarnings = FALSE)
   bp <- .mod_block_bp()
@@ -295,6 +321,10 @@
       if (file.exists(marker) && file.exists(path) && identical(readLines(marker, warn = FALSE), unname(tools::md5sum(path)))) next
       if (file.exists(path)) unlink(path)
       .mod_resource_guard()
+      if (!is.null(prepare_kind)) {
+        data <- dplyr::select(data, -dplyr::any_of("cov_per_site"))
+        data <- .mod_pooled_prepare(data, .mod_diff_locus_vars(data), prepare_kind)
+      }
       DBI::dbExecute(con, paste0("COPY (", dbplyr::sql_render(data), if (has_start) " ORDER BY start" else "", ") TO ", .mod_qs(con, path), " (FORMAT parquet,ROW_GROUP_SIZE 32768)"))
       writeLines(unname(tools::md5sum(path)), marker)
       message("Statistical input: ", chr, ", block ", if (is.na(block)) "all" else block, " ready")

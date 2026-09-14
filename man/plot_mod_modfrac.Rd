@@ -11,7 +11,9 @@ plot_mod_modfrac(
   save_path = NULL,
   max_rows = NULL,
   call_type = NULL,
-  value = NULL
+  value = NULL,
+  cache = TRUE,
+  cache_version = NULL
 )
 }
 \arguments{
@@ -30,6 +32,13 @@ Default is \code{"positions"}.}
 
 \item{value}{Optional fraction-column name as a string; defaults to mh_frac
 when available, otherwise m_frac. Reported distributions are percentages.}
+
+\item{cache}{Persist and reuse full-data distribution summaries, default TRUE.
+Random max_rows samples are never cached. FALSE recomputes without caching.}
+
+\item{cache_version}{Optional immutable input version string. NULL (default)
+validates the measured column with a content scan before reuse. Supplying a
+version skips that scan; the caller must change it whenever input values change.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints

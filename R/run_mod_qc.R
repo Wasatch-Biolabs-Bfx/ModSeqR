@@ -20,6 +20,9 @@
 #'   validated position cache. Correlation and PCA share one panel.
 #' @param missing PCA missing-value policy: mean (default) or complete.
 #' @param mode Panel (default) or exact all-locus correlation/PCA.
+#' @param distribution_cache Cache full-data coverage/modification summaries. Default TRUE.
+#' @param cache_version Optional immutable version for distribution inputs; see
+#'   plot_mod_cov(). NULL validates content. Does not bypass correlation/PCA validation.
 #' @return Invisibly, mod_db with last_result containing coverage, modification,
 #'   correlation, PCA and shared panel information. Distribution statistics use
 #'   all rows by default; only correlation and PCA use the bounded locus panel.
@@ -35,7 +38,8 @@
 #' @export
 run_mod_qc <- function(
   mod_db, call_type = "positions", plot = TRUE, max_rows = NULL, value = m_frac,
-  input_table = call_type, max_loci = 10000, memory_mb = NULL, seed = 1, missing = c("mean", "complete"), mode = c("panel", "exact")
+  input_table = call_type, max_loci = 10000, memory_mb = NULL, seed = 1, missing = c("mean", "complete"), mode = c("panel", "exact"),
+  distribution_cache = TRUE, cache_version = NULL
 ) {
   mod_db <- .modhelper_connectDB(mod_db)
   memory_mb <- memory_mb %||% .mod_resource_config()$r_mb
@@ -48,9 +52,9 @@ run_mod_qc <- function(
     input_table <- cached$current_table
   }
   message("QC: coverage distribution")
-  coverage <- plot_mod_cov(mod_db, input_table, plot = plot)$last_result
+  coverage <- plot_mod_cov(mod_db, input_table, plot = plot, cache = distribution_cache, cache_version = cache_version)$last_result
   message("QC: modification distribution")
-  modification <- plot_mod_modfrac(mod_db, input_table, plot = plot, value = value_col)$last_result
+  modification <- plot_mod_modfrac(mod_db, input_table, plot = plot, value = value_col, cache = distribution_cache, cache_version = cache_version)$last_result
   mode <- match.arg(mode)
   if (mode == "exact") {
     exact <- .mod_qc_exact(mod_db, input_table, value_col, memory_mb, missing)

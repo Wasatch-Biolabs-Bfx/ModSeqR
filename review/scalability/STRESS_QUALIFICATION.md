@@ -1,5 +1,7 @@
 # Cohort capacity and failure recovery — 2026-09-14
 
+Follow-up: [QC distribution caching, early pooled counts, and physical-file qualification](CACHE_POOLED_PHYSICAL.md).
+
 ## Scope
 
 These engineering tests expand the coverage and missingness patterns of the 18

@@ -15,7 +15,9 @@ run_mod_qc(
   memory_mb = NULL,
   seed = 1,
   missing = c("mean", "complete"),
-  mode = c("panel", "exact")
+  mode = c("panel", "exact"),
+  distribution_cache = TRUE,
+  cache_version = NULL
 )
 }
 \arguments{
@@ -44,6 +46,11 @@ conservative buffer estimates, not a process RSS cap.}
 \item{missing}{PCA missing-value policy: mean (default) or complete.}
 
 \item{mode}{Panel (default) or exact all-locus correlation/PCA.}
+
+\item{distribution_cache}{Cache full-data coverage/modification summaries. Default TRUE.}
+
+\item{cache_version}{Optional immutable version for distribution inputs; see
+plot_mod_cov(). NULL validates content. Does not bypass correlation/PCA validation.}
 }
 \value{
 Invisibly, mod_db with last_result containing coverage, modification,

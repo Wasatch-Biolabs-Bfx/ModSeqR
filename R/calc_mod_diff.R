@@ -234,14 +234,7 @@ calc_mod_diff <- function(mod_db,
       num_calls,
       mod_counts = dplyr::all_of(mod_counts_col)
     ) |>
-    dplyr::mutate(
-      exp_group = dplyr::case_when(
-        sample_name %in% cases ~ "case",
-        sample_name %in% controls ~ "control",
-        TRUE ~ NA_character_
-      )
-    ) |>
-    dplyr::filter(!is.na(exp_group))
+    .mod_assign_groups(cases, controls)
 
   # Filter windows with insufficient site coverage
   if (!is.null(min_sites) && min_sites > 0) {
@@ -500,8 +493,8 @@ calc_mod_diff <- function(mod_db,
 
     sql_methods <- c(indb_lazy, list(wilcox = .calc_diff_wilcox))
     if (calc_type %in% names(sql_methods)) {
-      per_batch <- function(slice, gv) sql_methods[[calc_type]](slice)
-      attr(per_batch, "modseqr_batch_kind") <- "sql"
+      per_batch <- function(slice, gv) if (calc_type == "prop_z") .calc_diff_prop_z(slice, gv) else sql_methods[[calc_type]](slice)
+      attr(per_batch, "modseqr_batch_kind") <- if (calc_type == "prop_z") "prop_z" else "sql"
       .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
         loci_per_batch = loci_per_batch, checkpoint = run$run_id
       )
@@ -623,14 +616,7 @@ calc_mod_diff <- function(mod_db,
       num_calls,
       mod_counts = dplyr::all_of(mod_counts_col)
     ) |>
-    dplyr::mutate(
-      exp_group = dplyr::case_when(
-        sample_name %in% cases ~ "case",
-        sample_name %in% controls ~ "control",
-        TRUE ~ NA_character_
-      )
-    ) |>
-    dplyr::filter(!is.na(exp_group))
+    .mod_assign_groups(cases, controls)
 
   if (!is.null(min_sites) && min_sites > 0 && "num_sites" %in% cols) {
     d <- dplyr::filter(d, num_sites >= min_sites)
@@ -810,33 +796,10 @@ calc_mod_diff <- function(mod_db,
 ## collects that compact result into R, runs vectorized Fisher, and returns a
 ## data frame. R input is bounded to the current locus batch.
 .calc_diff_fisher <- function(in_dat, group_vars, calc_type) {
-  con <- dbplyr::remote_con(in_dat)
-
-  qi <- function(nms) {
-    paste(
-      vapply(nms, function(nm) as.character(DBI::dbQuoteIdentifier(con, nm)), character(1)),
-      collapse = ", "
-    )
-  }
-  gvars_sql <- qi(group_vars)
-  src_sql <- as.character(dbplyr::sql_render(in_dat))
-
-  agg_sql <- sprintf(
-    "
-    SELECT %s,
-      COUNT(DISTINCT CASE WHEN exp_group = 'case'    THEN sample_name END) AS num_samples_case,
-      COUNT(DISTINCT CASE WHEN exp_group = 'control' THEN sample_name END) AS num_samples_control,
-      SUM(CASE WHEN exp_group = 'case'    THEN num_calls                   ELSE 0 END) AS num_calls_case,
-      SUM(CASE WHEN exp_group = 'control' THEN num_calls                   ELSE 0 END) AS num_calls_control,
-      SUM(CASE WHEN exp_group = 'case'    THEN CAST(mod_counts AS DOUBLE)  ELSE 0 END) AS mod_counts_case,
-      SUM(CASE WHEN exp_group = 'control' THEN CAST(mod_counts AS DOUBLE)  ELSE 0 END) AS mod_counts_control
-    FROM (%s) _src
-    GROUP BY %s
-    HAVING num_calls_case > 0 AND num_calls_control > 0",
-    gvars_sql, src_sql, gvars_sql
-  )
-
-  dat <- DBI::dbGetQuery(con, agg_sql)
+  pooled <- .mod_pooled_prepare(in_dat, group_vars, "fast_fisher")
+  dat <- DBI::dbGetQuery(dbplyr::remote_con(pooled), as.character(dbplyr::sql_render(pooled)))
+  dat <- dat[!is.na(dat$num_calls_case) & !is.na(dat$num_calls_control) &
+    dat$num_calls_case > 0 & dat$num_calls_control > 0, , drop = FALSE]
   if (nrow(dat) == 0) {
     return(data.frame())
   }
@@ -918,25 +881,8 @@ calc_mod_diff <- function(mod_db,
 # SQL reduces complete sample/locus batches to one row per locus. The fitted
 # probabilities for this intercept + group model are the pooled fractions.
 .calc_diff_logreg <- function(in_dat, group_vars) {
-  con <- dbplyr::remote_con(in_dat)
-  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
-  src <- as.character(dbplyr::sql_render(in_dat))
-  dat <- DBI::dbGetQuery(con, sprintf(
-    "SELECT %s,
-    COUNT(*) FILTER (WHERE exp_group = 'case') AS num_samples_case,
-    COUNT(*) FILTER (WHERE exp_group = 'control') AS num_samples_control,
-    COALESCE(SUM(num_calls) FILTER (WHERE exp_group = 'case'), 0)::DOUBLE AS num_calls_case,
-    COALESCE(SUM(num_calls) FILTER (WHERE exp_group = 'control'), 0)::DOUBLE AS num_calls_control,
-    COALESCE(SUM(mod_counts) FILTER (WHERE exp_group = 'case'), 0)::DOUBLE AS mod_counts_case,
-    COALESCE(SUM(mod_counts) FILTER (WHERE exp_group = 'control'), 0)::DOUBLE AS mod_counts_control,
-    AVG(mod_counts / GREATEST(num_calls, 1)) FILTER (WHERE exp_group = 'case') AS mod_frac_case,
-    AVG(mod_counts / GREATEST(num_calls, 1)) FILTER (WHERE exp_group = 'control') AS mod_frac_control,
-    COUNT(*) FILTER (WHERE num_calls IS NULL OR mod_counts IS NULL OR
-      NOT isfinite(num_calls) OR NOT isfinite(mod_counts) OR num_calls < 0 OR
-      mod_counts < 0 OR mod_counts > num_calls) AS invalid_counts
-    FROM (%s) s GROUP BY %s", paste(qi(group_vars), collapse = ", "), src,
-    paste(qi(group_vars), collapse = ", ")
-  ))
+  pooled <- .mod_pooled_prepare(in_dat, group_vars, "log_reg")
+  dat <- DBI::dbGetQuery(dbplyr::remote_con(pooled), as.character(dbplyr::sql_render(pooled)))
   if (!nrow(dat)) {
     return(data.frame())
   }

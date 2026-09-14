@@ -1,0 +1,10 @@
+"stage","samples","seconds"
+"import",400,17.088
+"positions",400,545.818
+"windows",400,1025.98
+"num_calls_cache_build",400,10.729
+"num_calls_cache_validate",400,1.439
+"mh_frac_cache_build",400,13.408
+"mh_frac_cache_validate",400,1.723
+"logistic",400,46.399
+"validate",400,45.48

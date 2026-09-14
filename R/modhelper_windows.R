@@ -32,6 +32,9 @@
       batch_size <- .mod_window_batch_size(con, paste0(stage, ".source"),
         as.numeric(width), as.numeric(step), length(cnt$labels_all) + 2)
     }
+    # Scientific notation (e.g. 1e+05) creates a DOUBLE SQL literal, which
+    # changes integer division and is invalid as a range() endpoint.
+    batch_size <- .window_num(batch_size)
     DBI::dbWriteTable(con, DBI::Id(schema = gsub('"', "", stage), table = "specs"), data.frame(counts = cnt$select_counts_pos), overwrite = TRUE)
     DBI::dbExecute(con, sprintf(
       "CREATE TABLE %s.jobs AS WITH spans AS (

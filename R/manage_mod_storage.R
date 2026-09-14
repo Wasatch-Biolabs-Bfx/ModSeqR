@@ -181,7 +181,7 @@ prune_mod_storage <- function(mod_db, execute = FALSE, previous = FALSE, layouts
   runs <- DBI::dbReadTable(con, "_modseqr_runs")
   states <- c("abandoned", if (previous) "superseded")
   candidates <- runs[runs$status %in% states, , drop = FALSE]
-  cache_runs <- if (caches) runs[runs$kind %in% c("positions", "qc-panel", "qc-exact") & startsWith(runs$output_table, "cache_") & runs$status %in% c("complete", "stale"), , drop = FALSE] else runs[FALSE, ]
+  cache_runs <- if (caches) runs[runs$kind %in% c("positions", "qc-panel", "qc-exact", "qc-distribution") & startsWith(runs$output_table, "cache_") & runs$status %in% c("complete", "stale"), , drop = FALSE] else runs[FALSE, ]
   candidates <- rbind(candidates, cache_runs)
   tables <- intersect(candidates$result_table, DBI::dbListTables(con))
   # Current outputs and dependencies explicitly naming historical tables remain live.
@@ -189,8 +189,10 @@ prune_mod_storage <- function(mod_db, execute = FALSE, previous = FALSE, layouts
   protected <- c(live$result_table, live$output_table, live$input_table)
   if (DBI::dbExistsTable(con, "_modseqr_dependencies") && nrow(live)) protected <- c(protected, DBI::dbGetQuery(con, paste0("SELECT input_table FROM _modseqr_dependencies WHERE run_id IN (", paste(.mod_qs(con, live$run_id), collapse = ","), ")"))$input_table)
   schemas <- character()
+  active_windows <- FALSE
   if (DBI::dbExistsTable(con, "_modseqr_window_runs")) {
     windows <- DBI::dbReadTable(con, "_modseqr_window_runs")
+    active_windows <- any(windows$status %in% c("running", "failed"))
     current <- windows[windows$status %in% c("running", "failed", "complete", "stale"), , drop = FALSE]
     protected <- c(protected, current$input_table, current$output_table, current$result_table)
     old <- windows[windows$status %in% states, , drop = FALSE]
@@ -212,7 +214,7 @@ prune_mod_storage <- function(mod_db, execute = FALSE, previous = FALSE, layouts
   dirs <- file.path(paste0(normalizePath(mod_db$db_file), ".jobs"), candidates$run_id)
   dirs <- dirs[dir.exists(dirs)]
   layout_ids <- character()
-  if (layouts && DBI::dbExistsTable(con, "_modseqr_layouts") && !any(runs$status %in% c("running", "failed"))) {
+  if (layouts && DBI::dbExistsTable(con, "_modseqr_layouts") && !any(runs$status %in% c("running", "failed")) && !active_windows) {
     l <- DBI::dbReadTable(con, "_modseqr_layouts")
     layout_ids <- l$layout_id
     # Reconstruct owned paths from IDs rather than trusting stored absolute paths.

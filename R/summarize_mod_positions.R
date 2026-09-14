@@ -151,6 +151,7 @@ summarize_mod_positions <- function(
     if (!is.null(samples)) where <- paste0(where, " AND sample_name IN (", paste(qs(samples), collapse = ","), ")")
     if (!is.null(chrs)) where <- paste0(where, " AND chrom IN (", paste(qs(chrs), collapse = ","), ")")
     src <- paste("SELECT * FROM", qi(input_table), "WHERE", where)
+    sample_queries <- .mod_sample_source_queries(con, input_table)
     parts <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT sample_name::VARCHAR sample_name, chrom::VARCHAR chrom, FLOOR(start/", .window_num(block_bp), ") AS block FROM (", src, ") s ORDER BY 1,2,3"))
     fields <- paste(paste0(qi(paste0(labels, "_counts")), " BIGINT, ", qi(paste0(labels, "_frac")), " DOUBLE"), collapse = ",")
     DBI::dbExecute(con, paste0(
@@ -166,13 +167,15 @@ summarize_mod_positions <- function(
       if (.mod_job_done(con, run$run_id, unit)) next
       message("Positions: ", parts$sample_name[i], ", ", parts$chrom[i], " (", i, "/", nrow(parts), ")")
       .mod_resource_guard()
+      sample_src <- if (is.null(sample_queries)) src else
+        paste("SELECT * FROM (", sample_queries[[parts$sample_name[i]]], ") s WHERE", where)
       DBI::dbWithTransaction(con, {
         DBI::dbExecute(con, sprintf(
           "INSERT INTO %s (%s) WITH agg AS (
           SELECT sample_name,chrom,start,COUNT(*) num_calls,%s FROM (%s) s
           WHERE sample_name=%s AND chrom=%s AND start >= %s AND start < %s GROUP BY sample_name,chrom,start HAVING COUNT(*) >= %s)
           SELECT sample_name,chrom,start,start+1,num_calls,%s,%s FROM agg ORDER BY start",
-          qi(run$result_table), outcols, cnt$select_counts_pos, src, qs(parts$sample_name[i]), qs(parts$chrom[i]),
+          qi(run$result_table), outcols, cnt$select_counts_pos, sample_src, qs(parts$sample_name[i]), qs(parts$chrom[i]),
           .window_num(parts$block[i] * block_bp), .window_num((parts$block[i] + 1) * block_bp),
           .window_num(min_num_calls), counts, fractions
         ))

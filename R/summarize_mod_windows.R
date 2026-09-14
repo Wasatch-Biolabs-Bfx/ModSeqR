@@ -46,6 +46,11 @@
 #' the database, independently of disposable scratch. Building each prefix is
 #' a SQL aggregation/sort that can spill under the connection memory limit; it
 #' is subdivided into local prefix preparations covering each output block plus its window width.
+#' For cohorts with at least 32 samples and one million input rows, a reusable
+#' sample-partitioned Parquet layout stores only the needed input columns beside
+#' the database. This avoids repeated cohort scans for long shared-prefix sample
+#' names. Writer groups are bounded by engine memory; completed file chunks are
+#' reused after size/mtime validation and travel with packed projects.
 #' No raw cohort data enters R. An initial fingerprint scan detects changed
 #' inputs on restart. Completed output is published by a transactional rename.
 #'
@@ -120,6 +125,7 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
      FROM (%s) s", h, h, .window_num(window_size), src
   ))
   if (fingerprint$bad > 0) stop("Positions must be integer coordinates within the exact numeric range.")
+  input_rows <- as.numeric(fingerprint$n)
   fingerprint$bad <- NULL
   fingerprint <- .window_signature(fingerprint)
   signature <- .window_signature(list(
@@ -189,6 +195,11 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
   width <- .window_num(window_size)
   step <- .window_num(step_size)
   total_parts <- DBI::dbGetQuery(con, paste0("SELECT COUNT(*) AS n FROM ", stage, ".partitions"))$n
+  layout_sources <- NULL
+  layout_samples <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT sample_name::VARCHAR sample_name FROM ", stage, ".partitions ORDER BY sample_name"))$sample_name
+  if (length(layout_samples) >= 32 && input_rows >= 1e6) {
+    layout_sources <- .mod_window_layout(mod_db, input_table, src, fingerprint, hash_cols, layout_samples)
+  }
   started <- Sys.time()
   tryCatch(
     {
@@ -197,8 +208,12 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
         if (!nrow(part)) break
         if (progress) message("Sample ", part$sample_name, ", ", part$chrom, " (", part$id, "/", total_parts, ")")
         if (!part$prepared) {
-          .window_prepare_partition(con, stage, src, part, raw, cnt, width, step, batch_size)
+          part_src <- if (is.null(layout_sources)) src else layout_sources[[part$sample_name]]
+          .window_prepare_partition(con, stage, part_src, part, raw, cnt, width, step, batch_size)
         }
+        if (!is.null(layout_sources)) DBI::dbExecute(con, sprintf(
+          "CREATE OR REPLACE VIEW %s.source AS SELECT * FROM (%s) s WHERE sample_name=%s AND chrom=%s",
+          stage, layout_sources[[part$sample_name]], qs(part$sample_name), qs(part$chrom)))
         counts <- DBI::dbGetQuery(con, paste0("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE done) AS completed FROM ", stage, ".jobs"))
         pb <- if (progress && interactive() && counts$total > 0) utils::txtProgressBar(min = 0, max = counts$total, initial = counts$completed, style = 3) else NULL
         last_message <- Sys.time()
@@ -233,7 +248,8 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
           DBI::dbExecute(con, paste0("DROP TABLE IF EXISTS ", stage, ".specs"))
           DBI::dbExecute(con, paste0("DROP TABLE ", stage, ".jobs"))
         })
-        DBI::dbExecute(con, "CHECKPOINT")
+        # Rows and progress markers are already durable in the local WAL.
+        # Let the configured WAL threshold trigger checkpoints, as positions do.
       }
       result_signature <- .mod_input_signature(con, run$result_table)
       DBI::dbWithTransaction(con, {

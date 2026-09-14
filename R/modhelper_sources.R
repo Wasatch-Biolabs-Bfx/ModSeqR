@@ -9,21 +9,35 @@
 .mod_source_view <- function(con) {
   records <- DBI::dbReadTable(con, "_modseqr_sources")
   settings <- DBI::dbReadTable(con, "_modseqr_source_settings")
-  # Constant sample labels let DuckDB prune unrelated UNION branches before
-  # scanning Parquet, even when a cohort has hundreds of source files.
-  branches <- vapply(unique(records$sample_name), function(sample) {
-    files <- paste0("[", paste(.mod_qs(con, records$path[records$sample_name == sample]), collapse = ","), "]")
-    sprintf(
-      "SELECT %s AS sample_name,%s FROM read_parquet(%s,union_by_name=true) s %s",
-      .mod_qs(con, sample), settings$projection, files, settings$filter_sql
-    )
-  }, character(1))
+  branches <- .mod_source_queries(con, records, settings)
   query <- paste(branches, collapse = " UNION ALL ")
   DBI::dbExecute(con, paste("CREATE OR REPLACE VIEW calls AS", query))
   DBI::dbExecute(con, "ALTER TABLE _modseqr_source_settings ADD COLUMN IF NOT EXISTS view_sql VARCHAR")
   definition <- DBI::dbGetQuery(con, "SELECT sql FROM duckdb_views() WHERE view_name='calls' AND schema_name='main' AND database_name=current_database()")$sql
   DBI::dbExecute(con, paste("UPDATE _modseqr_source_settings SET view_sql=", .mod_qs(con, definition)))
 }
+.mod_source_queries <- function(con, records, settings) {
+  # Constant sample labels let DuckDB prune unrelated UNION branches before
+  # scanning Parquet, even when a cohort has hundreds of source files.
+  vapply(unique(records$sample_name), function(sample) {
+    files <- paste0("[", paste(.mod_qs(con, records$path[records$sample_name == sample]), collapse = ","), "]")
+    sprintf(
+      "SELECT %s AS sample_name,%s FROM read_parquet(%s,union_by_name=true) s %s",
+      .mod_qs(con, sample), settings$projection, files, settings$filter_sql
+    )
+  }, character(1))
+}
+
+# Resolve a canonical immutable external source once, then prepare each sample
+# directly. UNION pruning avoids file reads but still binds every cohort branch.
+.mod_sample_source_queries <- function(con, input_table) {
+  if (!identical(input_table, "calls") || !DBI::dbExistsTable(con, "_modseqr_sources")) return(NULL)
+  settings <- DBI::dbReadTable(con, "_modseqr_source_settings")
+  if (settings$storage != "external" || !.mod_canonical_sources(con)) return(NULL)
+  .mod_assert_sources(con)
+  .mod_source_queries(con, DBI::dbReadTable(con, "_modseqr_sources"), settings)
+}
+
 .mod_assert_sources <- function(con, checksum = FALSE) {
   if (!DBI::dbExistsTable(con, "_modseqr_sources")) {
     return(invisible(TRUE))

@@ -1,0 +1,4 @@
+"method","rows","max_difference","null_mismatches"
+"log_reg",146089,9.32587340685131e-15,0
+"fast_fisher",146089,0,0
+"prop_z",146089,1.01030295240889e-14,0

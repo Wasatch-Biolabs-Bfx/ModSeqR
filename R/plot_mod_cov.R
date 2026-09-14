@@ -11,6 +11,11 @@
 #' the coverage data. Default is \code{TRUE}.
 #' @param save_path Pathway to save the plot to. Usually .pdf or .png.
 #' @param max_rows The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.
+#' @param cache Persist and reuse full-data distribution summaries, default TRUE.
+#'   Random max_rows samples are never cached. FALSE recomputes without caching.
+#' @param cache_version Optional immutable input version string. NULL (default)
+#'   validates the measured column with a content scan before reuse. Supplying a
+#'   version skips that scan; the caller must change it whenever input values change.
 #' @param call_type Deprecated. Use \code{input_table} instead.
 #'
 #' @section Bounded distributions:
@@ -39,10 +44,10 @@
 #'
 #' @export
 
-plot_mod_cov <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL) {
+plot_mod_cov <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL, cache = TRUE, cache_version = NULL) {
   if (!is.null(call_type)) input_table <- call_type
   mod_db <- .modhelper_connectDB(mod_db)
   fields <- DBI::dbListFields(.get_con(mod_db), input_table)
   value <- if ("num_calls" %in% fields) "num_calls" else "mean_num_calls"
-  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Call coverage")
+  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Call coverage", cache = cache, cache_version = cache_version)
 }

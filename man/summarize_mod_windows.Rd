@@ -92,6 +92,11 @@ Persistent per-sample/chromosome prefix tables and batch checkpoints live in
 the database, independently of disposable scratch. Building each prefix is
 a SQL aggregation/sort that can spill under the connection memory limit; it
 is subdivided into local prefix preparations covering each output block plus its window width.
+For cohorts with at least 32 samples and one million input rows, a reusable
+sample-partitioned Parquet layout stores only the needed input columns beside
+the database. This avoids repeated cohort scans for long shared-prefix sample
+names. Writer groups are bounded by engine memory; completed file chunks are
+reused after size/mtime validation and travel with packed projects.
 No raw cohort data enters R. An initial fingerprint scan detects changed
 inputs on restart. Completed output is published by a transactional rename.
 }

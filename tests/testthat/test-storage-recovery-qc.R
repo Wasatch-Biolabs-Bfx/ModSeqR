@@ -321,3 +321,23 @@ test_that("copied databases own separate recovery directories", {
   expect_true(file.exists(marker))
   expect_false(identical(get_mod_run_status(db)$work_dir,original_work))
 })
+
+test_that("sample-scoped external queries preserve filters and reject altered views", {
+  td <- withr::local_tempdir(); db <- .modhelper_connectDB(.storage_fixture(td))
+  on.exit(disconnect_mod_db(db)); con <- .get_con(db)
+  queries <- .mod_sample_source_queries(con, 'calls')
+  expect_setequal(names(queries), c('A','B'))
+  expect_false(grepl('UNION ALL', queries[['A']], fixed=TRUE))
+  with_mocked_bindings(.package='ModSeqR',.mod_sample_source_queries=function(...) NULL,
+    summarize_mod_positions(db,output_table='reference',samples='A',chrs='chr1'))
+  summarize_mod_positions(db,output_table='scoped',samples='A',chrs='chr1')
+  expect_equal(DBI::dbGetQuery(con,'SELECT * FROM scoped ORDER BY start'),
+    DBI::dbGetQuery(con,'SELECT * FROM reference ORDER BY start'))
+  # A user-defined calls view is authoritative even when a manifest exists.
+  DBI::dbExecute(con,paste('CREATE OR REPLACE VIEW calls AS SELECT * FROM (',
+    paste(queries,collapse=' UNION ALL '),') s WHERE start < 5'))
+  expect_null(.mod_sample_source_queries(con,'calls'))
+  summarize_mod_positions(db,output_table='custom')
+  expect_equal(DBI::dbGetQuery(con,'SELECT COUNT(*) n FROM custom')$n,10)
+  expect_null(.mod_sample_source_queries(con,'custom'))
+})

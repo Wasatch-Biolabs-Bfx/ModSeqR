@@ -45,10 +45,30 @@
   list(matrix = matrix, loci = coords, table = name, input_table = input_table, value = value, seed = seed, memory_mb = memory_mb)
 }
 
-.mod_qc_distribution <- function(mod_db, input_table, value, plot, save_path, max_rows, title, multiplier = 1, bins = 80) {
+.mod_qc_distribution <- function(mod_db, input_table, value, plot, save_path, max_rows, title, multiplier = 1, bins = 80, cache = TRUE, cache_version = NULL) {
   con <- .get_con(mod_db)
   qi <- function(x) .mod_qi(con, x)
   .modhelper_check_cols(con, input_table, value)
+  if (!is.logical(cache) || length(cache) != 1L || is.na(cache)) stop("cache must be TRUE or FALSE.")
+  if (!is.null(cache_version) && (!is.character(cache_version) || length(cache_version) != 1L ||
+      is.na(cache_version) || !nzchar(cache_version))) stop("cache_version must be NULL or a nonempty string.")
+  # Random samples must be drawn anew, never silently reused.
+  run <- NULL
+  if (cache && is.null(max_rows)) {
+    signature <- if (is.null(cache_version)) {
+      .mod_fingerprint(con, paste("SELECT", qi(value), "FROM", qi(input_table)))
+    } else .window_signature(list(user_version = cache_version))
+    params <- list(version = 1L, value = value, multiplier = multiplier, bins = bins)
+    name <- paste0("cache_qc_distribution_", .mod_key(con, list(input_table, signature, params)))
+    run <- .mod_start_run(mod_db, "qc-distribution", input_table, name, params,
+      signature = signature, reuse = TRUE)
+    if (run$reused) {
+      result <- unserialize(DBI::dbReadTable(con, name)$payload[[1]])
+      result$cache <- list(table = name, reused = TRUE, version = cache_version)
+      return(.mod_qc_distribution_result(mod_db, result, value, title, plot, save_path))
+    }
+    on.exit(.mod_fail_run(con, run), add = TRUE)
+  }
   sample <- if (is.null(max_rows)) "" else paste("USING SAMPLE", .window_integer(max_rows, "max_rows"), "ROWS")
   src <- sprintf("SELECT %s*%s AS value FROM %s %s", qi(value), .window_num(multiplier), qi(input_table), sample)
   if (!is.null(max_rows)) {
@@ -73,10 +93,22 @@
   data$mid <- summary$minimum + (data$bin + .5) * width
   quantiles <- data.frame(probability = probabilities, value = unlist(summary$quantiles))
   summary$quantiles <- NULL
-  print(summary)
+  result <- list(summary = summary, quantiles = quantiles, bins = data, approximate_quantiles = TRUE, bin_width = width)
+  if (!is.null(run)) {
+    DBI::dbWriteTable(con, run$result_table, data.frame(payload = I(list(serialize(result, NULL)))), overwrite = TRUE)
+    .mod_publish(con, run)
+    result$cache <- list(table = run$output_table, reused = FALSE, version = cache_version)
+  }
+  .mod_qc_distribution_result(mod_db, result, value, title, plot, save_path)
+}
+
+.mod_qc_distribution_result <- function(mod_db, result, value, title, plot, save_path) {
+  print(result$summary)
   message("Quantiles are approximate; histogram counts are computed in SQL.")
-  result <- list(summary = summary, quantiles = quantiles, bins = data, approximate_quantiles = TRUE)
+  if (isTRUE(result$cache$reused)) message("Reusing cached QC distribution.")
   if (plot) {
+    data <- result$bins
+    width <- result$bin_width
     p <- ggplot2::ggplot(data, ggplot2::aes(x = mid, y = n)) +
       ggplot2::geom_col(width = width) +
       ggplot2::theme_minimal() +

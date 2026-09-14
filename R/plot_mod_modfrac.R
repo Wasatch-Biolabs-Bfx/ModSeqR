@@ -12,6 +12,11 @@
 #' @param max_rows The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.
 #' @param value Optional fraction-column name as a string; defaults to mh_frac
 #'   when available, otherwise m_frac. Reported distributions are percentages.
+#' @param cache Persist and reuse full-data distribution summaries, default TRUE.
+#'   Random max_rows samples are never cached. FALSE recomputes without caching.
+#' @param cache_version Optional immutable input version string. NULL (default)
+#'   validates the measured column with a content scan before reuse. Supplying a
+#'   version skips that scan; the caller must change it whenever input values change.
 #' @param call_type Deprecated. Use \code{input_table} instead.
 #'
 #' @details
@@ -49,10 +54,10 @@
 #'
 #' @export
 
-plot_mod_modfrac <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL, value = NULL) {
+plot_mod_modfrac <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL, value = NULL, cache = TRUE, cache_version = NULL) {
   if (!is.null(call_type)) input_table <- call_type
   mod_db <- .modhelper_connectDB(mod_db)
   fields <- DBI::dbListFields(.get_con(mod_db), input_table)
   if (is.null(value)) value <- if ("mh_frac" %in% fields) "mh_frac" else "m_frac"
-  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Modification fraction (%)", 100)
+  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Modification fraction (%)", 100, cache = cache, cache_version = cache_version)
 }

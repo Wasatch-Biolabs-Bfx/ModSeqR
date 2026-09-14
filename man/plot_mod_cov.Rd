@@ -10,7 +10,9 @@ plot_mod_cov(
   plot = TRUE,
   save_path = NULL,
   max_rows = NULL,
-  call_type = NULL
+  call_type = NULL,
+  cache = TRUE,
+  cache_version = NULL
 )
 }
 \arguments{
@@ -27,6 +29,13 @@ the coverage data. Default is \code{TRUE}.}
 \item{max_rows}{The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.}
 
 \item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{cache}{Persist and reuse full-data distribution summaries, default TRUE.
+Random max_rows samples are never cached. FALSE recomputes without caching.}
+
+\item{cache_version}{Optional immutable input version string. NULL (default)
+validates the measured column with a content scan before reuse. Supplying a
+version skips that scan; the caller must change it whenever input values change.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints
