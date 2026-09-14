@@ -39,10 +39,34 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// qc_crossprod_cpp
+Rcpp::NumericMatrix qc_crossprod_cpp(Rcpp::NumericMatrix x, SEXP y);
+RcppExport SEXP _ModSeqR_qc_crossprod_cpp(SEXP xSEXP, SEXP ySEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type x(xSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type y(ySEXP);
+    rcpp_result_gen = Rcpp::wrap(qc_crossprod_cpp(x, y));
+    return rcpp_result_gen;
+END_RCPP
+}
+// qc_matrix_backend_cpp
+std::string qc_matrix_backend_cpp();
+RcppExport SEXP _ModSeqR_qc_matrix_backend_cpp() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(qc_matrix_backend_cpp());
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_ModSeqR_bb_objective_cpp", (DL_FUNC) &_ModSeqR_bb_objective_cpp, 4},
     {"_ModSeqR_bb_batch_cpp", (DL_FUNC) &_ModSeqR_bb_batch_cpp, 5},
+    {"_ModSeqR_qc_crossprod_cpp", (DL_FUNC) &_ModSeqR_qc_crossprod_cpp, 2},
+    {"_ModSeqR_qc_matrix_backend_cpp", (DL_FUNC) &_ModSeqR_qc_matrix_backend_cpp, 0},
     {NULL, NULL, 0}
 };
 

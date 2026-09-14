@@ -70,10 +70,10 @@
         z <- x
         z[!observed] <- 0
         m <- observed * 1
-        state$n <- state$n + crossprod(m)
-        state$sx <- state$sx + crossprod(z, m)
-        state$ss <- state$ss + crossprod(z * z, m)
-        state$xy <- state$xy + crossprod(z)
+        state$n <- state$n + qc_crossprod_cpp(m)
+        state$sx <- state$sx + qc_crossprod_cpp(z, m)
+        state$ss <- state$ss + qc_crossprod_cpp(z * z, m)
+        state$xy <- state$xy + qc_crossprod_cpp(z)
         state$observed <- state$observed + colSums(observed)
         state$loci <- state$loci + nrow(x)
         keep <- rowSums(observed) >= if (missing == "complete") p else 2
@@ -84,7 +84,7 @@
           state$imputed <- state$imputed + nrow(absent)
           state$used <- state$used + nrow(x)
           state$psum <- state$psum + colSums(x)
-          state$pcross <- state$pcross + crossprod(x)
+          state$pcross <- state$pcross + qc_crossprod_cpp(x)
         }
       }
       DBI::dbWithTransaction(con, {
@@ -121,6 +121,6 @@
   }
   list(
     correlation = correlation, pca = pca, loci = state$loci, used_loci = state$used, imputed_values = state$imputed,
-    missing = missing, table = name, mode = "exact"
+    missing = missing, table = name, mode = "exact", matrix_backend = qc_matrix_backend_cpp()
   )
 }

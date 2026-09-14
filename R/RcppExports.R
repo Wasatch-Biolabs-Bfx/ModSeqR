@@ -8,3 +8,11 @@ bb_objective_cpp <- function(x, n, group, par) {
 bb_batch_cpp <- function(x, n, group, offsets, maxit = 200L) {
     .Call(`_ModSeqR_bb_batch_cpp`, x, n, group, offsets, maxit)
 }
+
+qc_crossprod_cpp <- function(x, y = NULL) {
+    .Call(`_ModSeqR_qc_crossprod_cpp`, x, y)
+}
+
+qc_matrix_backend_cpp <- function() {
+    .Call(`_ModSeqR_qc_matrix_backend_cpp`)
+}

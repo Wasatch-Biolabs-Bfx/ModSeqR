@@ -7,7 +7,8 @@
 get_mod_resources()
 }
 \value{
-A list with configuration, current aggregate RSS, live engine settings
+A list with configuration, current aggregate RSS (including registered
+  parallel workers on Unix), live engine settings, the native QC matrix backend,
   and the most recently calculated batch plan for each operation.
 }
 \description{

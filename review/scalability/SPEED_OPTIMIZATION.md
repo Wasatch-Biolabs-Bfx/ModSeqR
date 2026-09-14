@@ -1,5 +1,7 @@
 # Memory-aware execution and speed qualification — 2026-09-14
 
+Follow-up: [cohort capacity and failure recovery](STRESS_QUALIFICATION.md) covers synthetic 200/400-sample whole-genome logistic/QC runs, constrained-memory spill tests and the subsequent native QC/worker/recovery fixes. Its virtual cohorts do not establish independent-donor physical I/O throughput.
+
 ModSeqR now sizes numerical and window batches from their working memory instead of fixed row limits. Fixed-width numerical inputs make this practical, but compressed database row size alone does not describe the live working set: temporary vectors, locus keys, sample matrices, and DuckDB operators also consume memory. Larger batches improve some functions; they do not always improve sorting or window aggregation.
 
 ## Implementation

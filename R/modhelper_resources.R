@@ -84,7 +84,13 @@ configure_mod_resources <- function(total_memory = NULL, engine_fraction = 2 / 3
   if (is.null(d)) {
     return(NA_real_)
   }
-  ids <- .mod_resource_config()$root_pid
+  cfg <- .mod_resource_config()
+  .mod_process_rss(d, cfg$root_pid, cfg$worker_pids %||% integer())
+}
+.mod_process_rss <- function(d, root_pid, worker_pids = integer()) {
+  # PSOCK workers can be reparented to PID 1. Their registered identities must
+  # remain in the accounting set even when the OS process tree loses the link.
+  ids <- unique(c(root_pid, worker_pids))
   repeat {
     next_ids <- union(ids, d$pid[d$ppid %in% ids])
     if (length(next_ids) == length(ids)) break
@@ -106,7 +112,8 @@ configure_mod_resources <- function(total_memory = NULL, engine_fraction = 2 / 3
 .mod_block_bp <- function() .mod_resource_config()$block_bp
 .mod_buffer_rows <- function(columns = 16) max(1, floor(.mod_resource_config()$r_mb * 1e6 / (8 * columns * 4)))
 #' Inspect shared resource settings and current process memory
-#' @return A list with configuration, current aggregate RSS, live engine settings
+#' @return A list with configuration, current aggregate RSS (including registered
+#'   parallel workers on Unix), live engine settings, the native QC matrix backend,
 #'   and the most recently calculated batch plan for each operation.
 #' @export
 get_mod_resources <- function() {
@@ -122,6 +129,7 @@ get_mod_resources <- function() {
     }
   })
   list(config = .mod_resource_config(), rss_bytes = .mod_tree_rss(), engines = engines,
+       matrix_backend = qc_matrix_backend_cpp(),
        batch_plans = .mod_resources$batch_plans %||% list())
 }
 

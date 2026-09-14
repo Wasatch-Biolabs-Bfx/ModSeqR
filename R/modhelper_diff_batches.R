@@ -54,9 +54,12 @@
   qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
   has_chrom <- "chrom" %in% group_vars
   chroms <- if (has_chrom) dplyr::pull(dplyr::distinct(in_dat, chrom), chrom) else NA_character_
-  keys <- qi(basename(tempfile("_modseqr_diff_keys_")))
+  temporary_id <- if (is.null(checkpoint)) basename(tempfile()) else .mod_key(con, checkpoint)
+  # A killed process cannot run on.exit(). Stable owned names let its successor
+  # replace the same preparation tables, rather than leaking an entire block.
+  keys <- qi(paste0("_modseqr_diff_keys_", temporary_id))
   on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", keys)), silent = TRUE), add = TRUE)
-  data_table <- qi(basename(tempfile("_modseqr_diff_data_")))
+  data_table <- qi(paste0("_modseqr_diff_data_", temporary_id))
   on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", data_table)), silent = TRUE), add = TRUE)
   kind <- attr(per_chrom_fun, "modseqr_batch_kind") %||% "generic"
   legacy <- FALSE
@@ -86,6 +89,8 @@
     block_number <- 0L
     for (block in blocks) {
       block_number <- block_number + 1L
+      block_unit <- .window_signature(list(chrom = chr, block = block, complete = TRUE))
+      if (.mod_job_done(con, checkpoint, block_unit)) next
       slice <- if (!has_start) {
         chromosome_slice
       } else if (is.na(block)) {
@@ -140,6 +145,7 @@
           last_message <- Sys.time()
         }
       }
+      .mod_job_finish(con, checkpoint, block_unit)
       completed_loci <- completed_loci + total
     }
     .mod_job_finish(con, checkpoint, partition)
@@ -194,6 +200,10 @@
   .mod_export_worker_input(con, in_dat, export_dir, chroms)
   cl <- parallel::makeCluster(workers, outfile = "")
   on.exit(parallel::stopCluster(cl), add = TRUE, after = FALSE)
+  previous_pids <- .mod_resource_config()$worker_pids
+  worker_pids <- as.integer(unlist(parallel::clusterCall(cl, Sys.getpid)))
+  .mod_resources$config$worker_pids <- unique(c(previous_pids, worker_pids))
+  on.exit({.mod_resources$config$worker_pids <- previous_pids}, add = TRUE)
   # A namespace-scoped initialization closure can load the worker's default
   # installation during deserialization, before its library paths are set.
   initialize <- function(libs) {

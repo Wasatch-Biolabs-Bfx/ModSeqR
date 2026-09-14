@@ -1,5 +1,8 @@
 # ModSeqR 2.0.0.9000 — scalability foundation (development)
 
+- Use native dense matrix kernels for exact QC: Apple Accelerate on macOS and the R-linked BLAS elsewhere. Expose the backend in resource diagnostics; `MODSEQR_USE_R_BLAS=1` selects the R backend when installing from source on macOS. No global R configuration changes are made.
+- Include registered statistical worker PIDs in aggregate memory checks, even after the operating system reparents workers. Reuse checkpoint-owned preparation table names after hard crashes and skip finished statistical preparation blocks on resume.
+- Validate whole-genome logistic/exact-QC execution at 200 and 400 synthetic samples, chromosome-scale windows/beta-binomial fitting, and low-memory spill/recovery. These are replicated engineering cohorts, not independent-donor qualification; see `review/scalability/STRESS_QUALIFICATION.md`.
 - Size statistical and exact-QC batches from method-specific working memory, complete-locus row counts and temporary vectors. Account for duplicate cells and variable-length keys; expose recent estimates in `get_mod_resources()$batch_plans` and persist statistical batch boundaries for restart safety. Manual batch limits remain available.
 - Plan window batches from peak local position density and the actual DuckDB memory allowance. Use 10 Mb preparation blocks by default; choose the R allowance automatically from available memory, capped at 1 GB. Existing interrupted runs require their original resource/batch settings when resuming after this default change.
 - Transfer numeric beta-binomial observations and locus keys separately; remove R sorting/grouping copies. Aggregate exact-QC blocks once, use direct coordinate ranges, and share computed correlation/PCA state in the QC wrapper. Replace per-position-block forced checkpoints with size-triggered DuckDB checkpoints; committed rows and job markers remain durable in the local WAL.
@@ -30,8 +33,9 @@
 - Stop deleting arbitrary `temp*` user tables during cleanup.
 - Add regression coverage for exact counts, sparse grids, restart/rollback, input-change rejection, complete-locus batching, custom names, imports and connection lifetime.
 
-These changes do not yet implement the complete architecture, adaptive region
-refinement, region-only voting classifier, or new statistical designs.
+Qualification limits and remaining work are recorded in the scalability reports
+under `review/scalability/`; synthetic replicated cohorts test execution capacity
+and do not establish scientific calibration or independent-donor throughput.
 
 # ModSeqR v1.3.1 Release Notes
 
