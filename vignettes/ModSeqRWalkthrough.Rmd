@@ -512,7 +512,7 @@ The choice of statistical test depends on how many biological replicates are ava
 
 * **With many replicates (≥ 5 per group)**, the Wilcoxon rank-sum test works well. It compares the distribution of methylation fractions between groups without assuming a specific distribution shape. With enough samples, rank-based tests have good power and produce granular p-values.
 
-* **With no or few replicates (< 5 per group)**, the fast Fisher's exact test is used by default. There is limited between-sample variation to model, and the test directly compares modification counts in a 2×2 contingency table. For 2–4 replicates where biological overdispersion is a concern, consider explicitly setting `calc_type = "beta_bin"` (see below).
+* **With no or few replicates (< 5 per group)**, the fast Fisher's exact test is used by default. The test directly compares pooled modification counts in a 2×2 contingency table and does not model donor variability. A small sample count does not imply low biological variation. Beta-binomial modeling is available explicitly, but its asymptotic p-values also need validation when there are few replicates.
 
 ### Beta-binomial test details
 
@@ -529,9 +529,11 @@ Key advantages of the beta-binomial:
 
 * Samples with higher coverage naturally contribute more to the estimate (a sample with 500 calls is more informative than one with 10 calls)
 * Biological variability between replicates is explicitly modeled, not ignored
-* No additional R package dependencies are required (implemented in base R)
+* Fits use a compiled C++ batch routine and R's numerical optimizer
 
-**Performance note:** The beta-binomial test runs `optim()` independently at every locus, which makes it substantially slower than the vectorized Fisher or Wilcoxon tests. For a typical whole-genome window analysis, expect run times on the order of **minutes to hours** depending on the number of windows, step size, and number of samples. To manage run times:
+**Model limitations:** Both groups share one dispersion parameter. Unequal group dispersions, coverage imbalance, informative coverage and small sample sizes can distort the likelihood-ratio test. Failed fits retain missing p-values and a `fit_status`; inspect these rather than discarding them silently. `meth_diff` is the difference between fitted group means, while the reported group fractions are unweighted sample-fraction means.
+
+**Performance note:** Compiled batches, analytic gradients and bounded database preparation reduce overhead, but runtime still depends on sample count, window count and convergence. To manage run times:
 
 * Use larger `window_size` and `step_size` in `summarize_mod_windows()` to reduce the total number of windows
 * Apply `min_sites` filtering to drop low-quality windows before testing

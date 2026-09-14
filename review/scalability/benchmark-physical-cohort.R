@@ -13,7 +13,7 @@ stopifnot(is.finite(n),n>=4,n%%2==0,is.finite(sites),sites>=1000,
 dir.create(out,recursive=TRUE,showWarnings=FALSE)
 dir.create(file.path(out,'ch3'),showWarnings=FALSE)
 dir.create(file.path(out,'scratch'),showWarnings=FALSE)
-con<-dbConnect(duckdb(),config=list(memory_limit='2GB',threads='2',temp_directory=file.path(out,'scratch'),max_temp_directory_size='16GB'))
+con<-dbConnect(duckdb(config=list(memory_limit='2GB',threads='2',temp_directory=file.path(out,'scratch'),max_temp_directory_size='16GB')))
 
 # GRCh38 primary chromosome lengths, fixture coordinates only (no sequence).
 # https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes

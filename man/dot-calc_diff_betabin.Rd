@@ -22,7 +22,7 @@ A data.frame with one row per locus containing:
     \item{num_calls_case / num_calls_control}{total reads per group}
     \item{mod_counts_case / mod_counts_control}{total modified reads per group}
     \item{mod_frac_case / mod_frac_control}{mean per-sample mod fraction}
-    \item{meth_diff}{mod_frac_case - mod_frac_control}
+    \item{meth_diff}{difference between fitted case and control means}
     \item{overdispersion}{estimated phi}
     \item{p_val}{likelihood-ratio test p-value}
   }
@@ -32,9 +32,10 @@ A data.frame with one row per locus containing:
 \description{
 Internal function called by \code{calc_mod_diff()} when \code{calc_type = "beta_bin"}.
 Implements a beta-binomial model that accounts for biological variability
-(overdispersion) across replicates, making it appropriate for small-sample
-designs (2-4 replicates per group) where the Wilcoxon test lacks power and
-the pooled Fisher test ignores replicate variability.
+(overdispersion) across replicates. Both groups share a dispersion parameter.
+The asymptotic likelihood-ratio test does not guarantee calibration with few
+replicates, unequal group dispersions, or coverage related to modification.
+Inspect fit status and validate the model for the experimental design.
 }
 \details{
 The beta-binomial log-likelihood for a single observation is:

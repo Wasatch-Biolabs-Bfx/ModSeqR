@@ -1,5 +1,7 @@
 # Memory-aware execution and speed qualification — 2026-09-14
 
+Latest follow-up: [external-drive tests, dense fragment cohorts, and statistical calibration](DENSE_COHORT_CALIBRATION.md). The calibration report identifies model and near-boundary numerical limitations.
+
 Follow-up: [QC distribution caching, early pooled counts, and physical-file qualification](CACHE_POOLED_PHYSICAL.md).
 
 Follow-up: [cohort capacity and failure recovery](STRESS_QUALIFICATION.md) covers synthetic 200/400-sample whole-genome logistic/QC runs, constrained-memory spill tests and the subsequent native QC/worker/recovery fixes. Its virtual cohorts do not establish independent-donor physical I/O throughput.

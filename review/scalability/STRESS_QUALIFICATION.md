@@ -1,5 +1,7 @@
 # Cohort capacity and failure recovery — 2026-09-14
 
+Latest follow-up: [external-drive tests, dense fragment cohorts, and statistical calibration](DENSE_COHORT_CALIBRATION.md). The calibration report identifies model and near-boundary numerical limitations.
+
 Follow-up: [QC distribution caching, early pooled counts, and physical-file qualification](CACHE_POOLED_PHYSICAL.md).
 
 ## Scope

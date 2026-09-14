@@ -4,8 +4,8 @@ a <- commandArgs(TRUE); stopifnot(length(a) >= 1)
 root <- a[1]; n <- if(length(a)>1) as.integer(a[2]) else 400L
 stopifnot(n>=4,n%%2==0)
 output <- file.path(root,'statistical-validation.csv')
-con <- dbConnect(duckdb(), file.path(root,'physical.mod.db'), read_only=TRUE,
- config=list(memory_limit='2GB',threads='2'))
+con <- dbConnect(duckdb(file.path(root,'physical.mod.db'),read_only=TRUE,
+ config=list(memory_limit='2GB',threads='2')))
 print(dbGetQuery(con,'DESCRIBE logistic'))
 p <- dbGetQuery(con,'SELECT p_val,p_adjust FROM logistic')
 stopifnot(nrow(p)>0,all(is.finite(p$p_val)),all(p$p_val>=0 & p$p_val<=1))
