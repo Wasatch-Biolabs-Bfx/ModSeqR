@@ -1,5 +1,8 @@
 # ModSeqR 2.0.0.9000 — scalability foundation (development)
 
+- Size statistical and exact-QC batches from method-specific working memory, complete-locus row counts and temporary vectors. Account for duplicate cells and variable-length keys; expose recent estimates in `get_mod_resources()$batch_plans` and persist statistical batch boundaries for restart safety. Manual batch limits remain available.
+- Plan window batches from peak local position density and the actual DuckDB memory allowance. Use 10 Mb preparation blocks by default; choose the R allowance automatically from available memory, capped at 1 GB. Existing interrupted runs require their original resource/batch settings when resuming after this default change.
+- Transfer numeric beta-binomial observations and locus keys separately; remove R sorting/grouping copies. Aggregate exact-QC blocks once, use direct coordinate ranges, and share computed correlation/PCA state in the QC wrapper. Replace per-position-block forced checkpoints with size-triggered DuckDB checkpoints; committed rows and job markers remain durable in the local WAL.
 - Preserve external-source manifest validation when DuckDB regroups UNION ALL views after reopening. Avoid unnecessary full-call fingerprints for new jobs while retaining verified reuse/resume compatibility with older content-signature checkpoints. Actual view edits still require full-content validation.
 - Share memory allowances across engines and workers; add genomic preparation blocks, local window prefixes and narrow global BH correction.
 - Add durable read layouts, annotation-aware read summaries, unique inside-region CpG voting, and dependency-aware named results, filter/trim blocks and partitioned CSV/Parquet exports.

@@ -73,16 +73,20 @@
 # The scheduler supplies a bounded complete-locus batch. Sort once, then cross
 # the R/C++ boundary once with contiguous numeric observations and locus offsets.
 .calc_diff_betabin <- function(in_dat, group_vars) {
-  needed <- c(group_vars, "sample_name", "exp_group", "num_calls", "mod_counts")
-  dat <- dplyr::collect(dplyr::select(in_dat, dplyr::all_of(needed)))
+  con <- dbplyr::remote_con(in_dat)
+  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  src <- as.character(dbplyr::sql_render(in_dat))
+  gv <- paste(qi(group_vars), collapse = ",")
+  # Transfer each locus key once, and only four numeric columns per observation.
+  # DuckDB does the ordering; no R arrange/group_rows/unlist copies are needed.
+  keys <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT ", gv, " FROM (", src, ") s ORDER BY ", gv))
+  dat <- DBI::dbGetQuery(con, paste0("SELECT DENSE_RANK() OVER (ORDER BY ", gv,
+    ") AS locus_id,CASE exp_group WHEN 'case' THEN 0 WHEN 'control' THEN 1 END AS group_id,",
+    "num_calls::DOUBLE AS n,mod_counts::DOUBLE AS x FROM (", src, ") s ORDER BY ",
+    gv, ",exp_group,sample_name"))
   if (!nrow(dat)) return(data.frame())
-  dat <- dplyr::arrange(dat, dplyr::across(dplyr::all_of(c(group_vars, "exp_group", "sample_name"))))
-  grouped <- dplyr::group_by(dat, dplyr::across(dplyr::all_of(group_vars)))
-  rows <- dplyr::group_rows(grouped)
-  keys <- dplyr::group_keys(grouped)
-  index <- unlist(rows, use.names = FALSE)
-  result <- bb_batch_cpp(as.numeric(dat$mod_counts[index]), as.numeric(dat$num_calls[index]),
-    match(dat$exp_group[index], c("case", "control")) - 1L,
-    as.integer(c(0, cumsum(lengths(rows)))))
+  sizes <- tabulate(as.integer(dat$locus_id), nbins = nrow(keys))
+  result <- bb_batch_cpp(dat$x, dat$n, dat$group_id,
+    as.integer(c(0, cumsum(sizes))))
   dplyr::bind_cols(keys, result)
 }

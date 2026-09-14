@@ -48,7 +48,9 @@ requested count columns. Position inputs are anchored at start.}
 
 \item{min_num_calls}{Minimum calls per emitted window, at least one.}
 
-\item{batch_size}{Maximum windows per SQL batch, default 10000 when NULL, further capped by the configured genomic span divided by step_size.
+\item{batch_size}{Maximum windows per SQL batch. NULL plans each partition
+from engine memory, count-column width and peak local input density.
+Also capped by the configured genomic span divided by step_size.
 This controls window output size, not the raw input or the DuckDB memory cap.}
 
 \item{overwrite}{Allow replacement of an existing output. Its previous contents

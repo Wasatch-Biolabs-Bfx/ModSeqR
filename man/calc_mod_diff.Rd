@@ -19,7 +19,7 @@ calc_mod_diff(
   n_cores = 1L,
   overwrite = TRUE,
   call_type = NULL,
-  loci_per_batch = 1000L,
+  loci_per_batch = NULL,
   resume = TRUE,
   metadata = NULL,
   design = ~exp_group,
@@ -103,7 +103,8 @@ correction succeed. FALSE rejects an existing output.}
 
 \item{call_type}{Deprecated. Use input_table instead.}
 
-\item{loci_per_batch}{Maximum complete loci per numerical batch, default 1000.
+\item{loci_per_batch}{Maximum complete loci per numerical batch. NULL (default)
+plans batches from the R memory allowance, method and observed rows per locus.
 The effective size is also capped at approximately 250000 sample-locus rows
 for input with one row per sample/locus. One locus is never split by sample.}
 

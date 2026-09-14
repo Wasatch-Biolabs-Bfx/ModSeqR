@@ -28,6 +28,10 @@
       "CREATE OR REPLACE VIEW %s.source AS SELECT * FROM (%s) s WHERE sample_name=%s AND chrom=%s",
       stage, src, qs(part$sample_name), qs(part$chrom)
     ))
+    if (is.null(batch_size)) {
+      batch_size <- .mod_window_batch_size(con, paste0(stage, ".source"),
+        as.numeric(width), as.numeric(step), length(cnt$labels_all) + 2)
+    }
     DBI::dbWriteTable(con, DBI::Id(schema = gsub('"', "", stage), table = "specs"), data.frame(counts = cnt$select_counts_pos), overwrite = TRUE)
     DBI::dbExecute(con, sprintf(
       "CREATE TABLE %s.jobs AS WITH spans AS (

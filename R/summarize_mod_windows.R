@@ -15,7 +15,9 @@
 #' @param unmod_code Unmodified call code, default "-".
 #' @param unmod_label Output label for unmodified counts, default "c".
 #' @param min_num_calls Minimum calls per emitted window, at least one.
-#' @param batch_size Maximum windows per SQL batch, default 10000 when NULL, further capped by the configured genomic span divided by step_size.
+#' @param batch_size Maximum windows per SQL batch. NULL plans each partition
+#'   from engine memory, count-column width and peak local input density.
+#'   Also capped by the configured genomic span divided by step_size.
 #'   This controls window output size, not the raw input or the DuckDB memory cap.
 #' @param overwrite Allow replacement of an existing output. Its previous contents
 #'   are retained under a version name recorded by get_mod_window_status().
@@ -75,7 +77,7 @@ summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = 
   window_size <- .window_integer(window_size, "window_size")
   step_size <- .window_integer(step_size, "step_size")
   min_num_calls <- .window_integer(min_num_calls, "min_num_calls")
-  batch_size <- min(.window_integer(batch_size %||% 10000, "batch_size", 1000000), max(1, floor(.mod_block_bp() / step_size)))
+  if (!is.null(batch_size)) batch_size <- min(.window_integer(batch_size, "batch_size", 1000000), max(1, floor(.mod_block_bp() / step_size)))
   for (nm in c("chrs", "samples")) {
     x <- get(nm)
     if (!is.null(x) && (!is.character(x) || !length(x) || anyNA(x) || any(!nzchar(x)))) {

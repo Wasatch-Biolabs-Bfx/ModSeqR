@@ -7,7 +7,8 @@
 get_mod_resources()
 }
 \value{
-A list with configuration, current aggregate RSS and live engine settings.
+A list with configuration, current aggregate RSS, live engine settings
+  and the most recently calculated batch plan for each operation.
 }
 \description{
 Inspect shared resource settings and current process memory

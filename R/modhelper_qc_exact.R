@@ -15,7 +15,7 @@
   p <- length(samples)
   reserve <- p^2 * 8 * 20
   if (p < 2 || reserve >= memory_mb * 1e6) stop("Too few samples or too little memory for exact QC sample matrices.")
-  batch <- max(1, min(10000, floor((memory_mb * 1e6 - reserve) / (64 * p))))
+  batch <- .mod_batch_plan("exact_qc", p, 128, 64, reserve, memory_mb)$loci_per_batch
   sig <- .mod_input_signature(con, input_table)
   name <- paste0("cache_qc_exact_", .mod_key(con, list(input_table, sig, value, missing)))
   run <- .mod_start_run(mod_db, "qc-exact", input_table, name, list(value, missing, block_bp = .mod_block_bp()), reuse = TRUE, signature = sig)
@@ -32,27 +32,40 @@
     chrom_expr <- if ("chrom" %in% keys) "chrom::VARCHAR" else "''"
     parts <- DBI::dbGetQuery(con, paste("SELECT DISTINCT", chrom_expr, "chr,", block_expr, "block FROM", qi(input_table), "ORDER BY chr,block"))
     key_table <- qi(paste0(run$result_table, "_keys"))
+    data_table <- qi(paste0(run$result_table, "_data"))
+    sample_table <- qi(paste0(run$result_table, "_samples"))
     on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", key_table)), silent = TRUE), add = TRUE)
+    on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", data_table)), silent = TRUE), add = TRUE)
+    on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", sample_table)), silent = TRUE), add = TRUE)
+    DBI::dbWriteTable(con, gsub('"', '', sample_table), data.frame(sample_name = samples, sample_id = seq_along(samples)), overwrite = TRUE)
     keysql <- paste(qi(keys), collapse = ",")
     join <- paste(paste0("s.", qi(keys), " IS NOT DISTINCT FROM k.", qi(keys)), collapse = " AND ")
     for (part in seq_len(nrow(parts))) {
       unit <- as.character(part)
       if (.mod_job_done(con, run$run_id, unit)) next
+      range_clause <- if (!"start" %in% keys) "TRUE" else if (is.na(parts$block[part])) "start IS NULL" else paste0(
+        "start >= ", .window_num(parts$block[part] * .mod_block_bp()),
+        " AND start < ", .window_num((parts$block[part] + 1) * .mod_block_bp()))
       clause <- paste0(
         chrom_expr, " IS NOT DISTINCT FROM ", if (is.na(parts$chr[part])) "NULL" else qs(parts$chr[part]),
-        " AND ", block_expr, " IS NOT DISTINCT FROM ", if (is.na(parts$block[part])) "NULL" else .window_num(parts$block[part])
+        " AND ", range_clause
       )
       src <- paste("SELECT * FROM", qi(input_table), "WHERE", clause)
       DBI::dbExecute(con, paste0("CREATE OR REPLACE TABLE ", key_table, " AS SELECT *,ROW_NUMBER() OVER(ORDER BY ", keysql, ") id FROM (SELECT DISTINCT ", keysql, " FROM (", src, ") s) k"))
       n <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) n FROM", key_table))$n
+      cells <- sprintf("SELECT k.id,m.sample_id,AVG(s.%s)::DOUBLE measurement
+        FROM (%s) s JOIN %s k ON %s JOIN %s m ON s.sample_name::VARCHAR=m.sample_name
+        WHERE isfinite(s.%s) GROUP BY k.id,m.sample_id", qi(value), src, key_table, join, sample_table, qi(value))
+      # For large cohorts, aggregate and order the block once on disk, then
+      # fetch only numeric cells by a range on id. Small blocks need no staging.
+      if (n > batch) DBI::dbExecute(con, paste("CREATE OR REPLACE TABLE", data_table, "AS", cells, "ORDER BY id"))
       for (lo in seq(1, n, by = batch)) {
         .mod_resource_guard()
         hi <- min(n, lo + batch - 1)
-        d <- DBI::dbGetQuery(con, sprintf("SELECT k.id,s.sample_name::VARCHAR sample_name,AVG(s.%s)::DOUBLE measurement
-          FROM (%s) s JOIN %s k ON %s WHERE k.id BETWEEN %s AND %s AND s.sample_name IS NOT NULL AND isfinite(s.%s)
-          GROUP BY k.id,s.sample_name", qi(value), src, key_table, join, lo, hi, qi(value)))
+        query <- if (n > batch) paste("SELECT * FROM", data_table, "WHERE id BETWEEN", lo, "AND", hi) else cells
+        d <- DBI::dbGetQuery(con, query)
         x <- matrix(NA_real_, hi - lo + 1, p)
-        if (nrow(d)) x[cbind(d$id - lo + 1, match(d$sample_name, samples))] <- d$measurement
+        if (nrow(d)) x[cbind(d$id - lo + 1, d$sample_id)] <- d$measurement
         observed <- is.finite(x)
         z <- x
         z[!observed] <- 0

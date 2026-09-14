@@ -26,7 +26,8 @@
 #'   A supplied panel must match input_table and value.
 #' @param max_loci Maximum shared loci in the deterministic QC panel; default 10000.
 #' @param memory_mb R matrix planning allowance in MB; lowers the locus limit
-#'   for large cohorts. Includes conservative buffer estimates, not a process RSS cap.
+#'   for large cohorts. NULL uses the configured r_mb allowance. Includes
+#'   conservative buffer estimates, not a process RSS cap.
 #' @param seed Finite seed for deterministic SQL locus selection; default 1.
 #' @param plot Whether to draw the PCA plot; default TRUE.
 #' @param missing Missing-value policy: mean imputation (default) or complete loci.
@@ -58,7 +59,7 @@
 #' @export
 plot_mod_pca <- function(
   mod_db, input_table = "positions", value = mh_frac, save_path = NULL,
-  max_rows = NULL, call_type = NULL, max_loci = 10000, memory_mb = 256, seed = 1, panel = NULL,
+  max_rows = NULL, call_type = NULL, max_loci = 10000, memory_mb = NULL, seed = 1, panel = NULL,
   plot = TRUE, missing = c("mean", "complete"), components = 10, mode = c("panel", "exact")
 ) {
   if (!is.null(call_type)) input_table <- call_type
@@ -66,6 +67,7 @@ plot_mod_pca <- function(
   missing <- match.arg(missing)
   components <- .window_integer(components, "components", 1000)
   mod_db <- .modhelper_connectDB(mod_db)
+  memory_mb <- memory_mb %||% .mod_resource_config()$r_mb
   value_col <- rlang::as_name(rlang::ensym(value))
   mode <- match.arg(mode)
   if (mode == "exact") {
@@ -96,6 +98,10 @@ plot_mod_pca <- function(
     result <- stats::prcomp(t(x), rank. = min(components, ncol(x) - 1, nrow(x)))
     used_loci <- nrow(x)
   }
+  .mod_pca_result(mod_db, result, panel, imputed, used_loci, missing, plot, save_path)
+}
+
+.mod_pca_result <- function(mod_db, result, panel, imputed, used_loci, missing, plot = TRUE, save_path = NULL) {
   scores <- as.data.frame(result$x)
   scores$sample_name <- rownames(result$x)
   if (!"PC2" %in% names(scores)) scores$PC2 <- 0

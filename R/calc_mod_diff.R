@@ -63,7 +63,8 @@
 #' @param overwrite Replace an existing output only after all tests and global
 #'   correction succeed. FALSE rejects an existing output.
 #' @param call_type Deprecated. Use input_table instead.
-#' @param loci_per_batch Maximum complete loci per numerical batch, default 1000.
+#' @param loci_per_batch Maximum complete loci per numerical batch. NULL (default)
+#'   plans batches from the R memory allowance, method and observed rows per locus.
 #'   The effective size is also capped at approximately 250000 sample-locus rows
 #'   for input with one row per sample/locus. One locus is never split by sample.
 #'
@@ -142,7 +143,7 @@ calc_mod_diff <- function(mod_db,
                           n_cores = 1L,
                           overwrite = TRUE,
                           call_type = NULL,
-                          loci_per_batch = 1000L,
+                          loci_per_batch = NULL,
                           resume = TRUE, metadata = NULL, design = ~exp_group,
                           contrast = "exp_groupcase", subject = NULL, subject_effect = c("fixed", "random")) {
   if (!is.null(metadata) || !is.null(subject) || identical(calc_type, "ebayes") || !identical(paste(deparse(design), collapse = ""), "~exp_group")) {
@@ -160,7 +161,7 @@ calc_mod_diff <- function(mod_db,
     ))
   }
   start_time <- Sys.time()
-  loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch", 1000000)
+  if (!is.null(loci_per_batch)) loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch", 1000000)
 
   # Open the database connection
   mod_db <- .modhelper_connectDB(mod_db)
@@ -500,6 +501,7 @@ calc_mod_diff <- function(mod_db,
     sql_methods <- c(indb_lazy, list(wilcox = .calc_diff_wilcox))
     if (calc_type %in% names(sql_methods)) {
       per_batch <- function(slice, gv) sql_methods[[calc_type]](slice)
+      attr(per_batch, "modseqr_batch_kind") <- "sql"
       .calc_diff_stream_by_chrom(in_dat, con, mod_diff_table, mod_type, per_batch,
         loci_per_batch = loci_per_batch, checkpoint = run$run_id
       )

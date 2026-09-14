@@ -7,8 +7,8 @@
 configure_mod_resources(
   total_memory = NULL,
   engine_fraction = 2/3,
-  r_mb = 256,
-  block_bp = 1e+05,
+  r_mb = NULL,
+  block_bp = 1e+07,
   spill_limit = "100GB"
 )
 }
@@ -17,7 +17,8 @@ configure_mod_resources(
 
 \item{engine_fraction}{Fraction reserved collectively for open DuckDB engines.}
 
-\item{r_mb}{Planning allowance in MB for one numerical/collection buffer.}
+\item{r_mb}{Planning allowance in MB for numerical/collection work, including
+temporary copies. NULL uses half the non-engine allowance, capped at 1 GB.}
 
 \item{block_bp}{Maximum genomic span per preparation block.}
 

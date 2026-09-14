@@ -82,7 +82,7 @@ calc_mod_model <- function(
   if (use_tmb && !requireNamespace("glmmTMB", quietly = TRUE)) stop("Install glmmTMB for beta-binomial covariates or random subject effects.")
   if (length(prior_count) != 1 || !is.finite(prior_count) || prior_count <= 0) stop("prior_count must be positive.")
   min_samples <- .window_integer(min_samples, "min_samples")
-  loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch")
+  if (!is.null(loci_per_batch)) loci_per_batch <- .window_integer(loci_per_batch, "loci_per_batch")
   .modhelper_check_cols(con, input_table, c("sample_name", "chrom", "start", "end", "num_calls", paste0(mod_type, "_counts")))
   dat <- .build_diff_in_dat(con, input_table, paste0(mod_type, "_counts"), cases, controls, NULL)
   present <- dplyr::pull(dplyr::distinct(dat, sample_name), sample_name)

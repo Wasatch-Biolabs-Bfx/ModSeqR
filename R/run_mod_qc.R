@@ -13,7 +13,8 @@
 #'
 #' @param max_loci Maximum shared loci in the deterministic QC panel; default 10000.
 #' @param memory_mb R matrix planning allowance in MB; lowers the locus limit
-#'   for large cohorts. Includes conservative buffer estimates, not a process RSS cap.
+#'   for large cohorts. NULL uses the configured r_mb allowance. Includes
+#'   conservative buffer estimates, not a process RSS cap.
 #' @param seed Finite seed for deterministic SQL locus selection; default 1.
 #' @param input_table Named source table; defaults to call_type. Raw calls use a
 #'   validated position cache. Correlation and PCA share one panel.
@@ -34,9 +35,10 @@
 #' @export
 run_mod_qc <- function(
   mod_db, call_type = "positions", plot = TRUE, max_rows = NULL, value = m_frac,
-  input_table = call_type, max_loci = 10000, memory_mb = 256, seed = 1, missing = c("mean", "complete"), mode = c("panel", "exact")
+  input_table = call_type, max_loci = 10000, memory_mb = NULL, seed = 1, missing = c("mean", "complete"), mode = c("panel", "exact")
 ) {
   mod_db <- .modhelper_connectDB(mod_db)
+  memory_mb <- memory_mb %||% .mod_resource_config()$r_mb
   value_col <- rlang::as_name(rlang::ensym(value))
   missing <- match.arg(missing)
   if (!is.null(max_rows)) max_loci <- max_rows
@@ -52,8 +54,10 @@ run_mod_qc <- function(
   mode <- match.arg(mode)
   if (mode == "exact") {
     exact <- .mod_qc_exact(mod_db, input_table, value_col, memory_mb, missing)
-    correlation <- do.call(calc_mod_samplecor, list(mod_db = mod_db, input_table = input_table, value = value_col, plot = plot, mode = "exact", memory_mb = memory_mb))$last_result
-    pca <- do.call(plot_mod_pca, list(mod_db = mod_db, input_table = input_table, value = value_col, plot = plot, mode = "exact", memory_mb = memory_mb, missing = missing))$last_result
+    panel <- list(table = exact$table, seed = NA, input_table = input_table, value = value_col)
+    correlation <- .mod_samplecor_result(mod_db, exact$correlation, panel, exact$loci, plot)$last_result
+    if (is.null(exact$pca)) stop("Too few usable loci or a sample has no observations for PCA.")
+    pca <- .mod_pca_result(mod_db, exact$pca, panel, exact$imputed_values, exact$used_loci, missing, plot)$last_result
     mod_db$last_result <- list(coverage = coverage, modification = modification, correlation = correlation, pca = pca, panel = exact[c("table", "mode", "loci")])
     return(invisible(mod_db))
   }

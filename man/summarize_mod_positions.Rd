@@ -80,7 +80,8 @@ The function:
   \item For each sample, iterates chromosome by chromosome and inserts directly
         into a persistent recovery table using a CTE that aggregates per position
         (\code{num_calls}, \code{<label>_counts}, \code{<label>_frac}).
-        A \code{CHECKPOINT} follows each partition; unfinished partitions restart.
+        Rows and completion markers commit together to the local database/WAL;
+        DuckDB checkpoints automatically by WAL size. Unfinished blocks restart.
   \item Pre-creates the \code{output_table} schema with the appropriate dynamic columns.
         \code{end} is set to \code{start + 1}.
 }

@@ -16,7 +16,7 @@ calc_mod_samplecor(
   max_rows = NULL,
   call_type = NULL,
   max_loci = 10000,
-  memory_mb = 256,
+  memory_mb = NULL,
   seed = 1,
   panel = NULL,
   mode = c("panel", "exact")
@@ -51,7 +51,8 @@ aggregation occurs in SQL. Default: mean.}
 \item{max_loci}{Maximum shared loci in the deterministic QC panel; default 10000.}
 
 \item{memory_mb}{R matrix planning allowance in MB; lowers the locus limit
-for large cohorts. Includes conservative buffer estimates, not a process RSS cap.}
+for large cohorts. NULL uses the configured r_mb allowance. Includes
+conservative buffer estimates, not a process RSS cap.}
 
 \item{seed}{Finite seed for deterministic SQL locus selection; default 1.}
 

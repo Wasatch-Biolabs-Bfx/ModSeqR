@@ -50,7 +50,8 @@
 #'   \item For each sample, iterates chromosome by chromosome and inserts directly
 #'         into a persistent recovery table using a CTE that aggregates per position
 #'         (\code{num_calls}, \code{<label>_counts}, \code{<label>_frac}).
-#'         A \code{CHECKPOINT} follows each partition; unfinished partitions restart.
+#'         Rows and completion markers commit together to the local database/WAL;
+#'         DuckDB checkpoints automatically by WAL size. Unfinished blocks restart.
 #'   \item Pre-creates the \code{output_table} schema with the appropriate dynamic columns.
 #'         \code{end} is set to \code{start + 1}.
 #' }
@@ -178,7 +179,9 @@ summarize_mod_positions <- function(
         .mod_job_finish(con, run$run_id, unit)
       })
       .mod_batch_completed(run$run_id, unit)
-      DBI::dbExecute(con, "CHECKPOINT")
+      # COMMIT already persists the batch and its marker in the database WAL.
+      # Let DuckDB checkpoint by WAL size instead of forcing a file rewrite
+      # after every small partition. The WAL lives beside the database.
     }
     .mod_publish(con, run)
   }

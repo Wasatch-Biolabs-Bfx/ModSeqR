@@ -1,16 +1,50 @@
 # Each numerical batch contains complete loci across all selected samples.
 .diff_r_method <- function(calc_type) {
-  switch(calc_type,
+  fun <- switch(calc_type,
     fast_fisher = function(s, gv) .calc_diff_fisher(s, gv, "fast_fisher"),
     r_fisher = function(s, gv) .calc_diff_fisher(s, gv, "r_fisher"),
     beta_bin = function(s, gv) .calc_diff_betabin(s, gv),
     log_reg = function(s, gv) .calc_diff_logreg(s, gv),
     stop("Unknown calc_type: ", calc_type)
   )
+  attr(fun, "modseqr_batch_kind") <- calc_type
+  fun
+}
+
+.mod_diff_batch_loci <- function(con, data_table, group_vars, kind, maximum,
+                                 checkpoint, partition, legacy, columns) {
+  if (!is.null(checkpoint)) {
+    saved <- DBI::dbGetQuery(con, paste0("SELECT loci FROM _modseqr_batch_plans WHERE run_id=",
+      .mod_qs(con, checkpoint), " AND partition=", .mod_qs(con, partition)))
+    if (nrow(saved)) return(as.numeric(saved$loci))
+  }
+  if (legacy) {
+    n <- DBI::dbGetQuery(con, paste("SELECT COUNT(DISTINCT sample_name) n FROM", data_table))$n
+    size <- min(maximum %||% 1000, max(1, floor(min(250000, .mod_buffer_rows(columns)) / max(1, n))))
+  } else {
+    n <- DBI::dbGetQuery(con, paste("SELECT MAX(n) n FROM (SELECT COUNT(*) n FROM", data_table, "GROUP BY _batch_id) t"))$n
+    sample <- DBI::dbGetQuery(con, paste("SELECT * EXCLUDE (_batch_id) FROM", data_table, "LIMIT 512"))
+    key_bytes <- .mod_row_bytes(sample[group_vars], con, data_table)
+    plan <- if (kind == "beta_bin") {
+      .mod_batch_plan(kind, n, 96, max(256, 4 * key_bytes), maximum = maximum)
+    } else if (kind == "log_reg") {
+      .mod_batch_plan(kind, 1, 0, 768 + 4 * key_bytes, maximum = maximum)
+    } else if (kind == "sql") {
+      .mod_batch_plan(kind, 1, 0, 64 + key_bytes, maximum = maximum)
+    } else {
+      .mod_batch_plan(kind, n, 6 * .mod_row_bytes(sample, con, data_table), 4096 + 4 * key_bytes,
+        maximum = maximum %||% 1000)
+    }
+    size <- plan$loci_per_batch
+  }
+  if (!is.null(checkpoint)) DBI::dbExecute(con, paste0(
+    "INSERT INTO _modseqr_batch_plans VALUES (", .mod_qs(con, checkpoint), ",",
+    .mod_qs(con, partition), ",", .window_num(size), ")"))
+  size
 }
 
 .calc_diff_stream_by_chrom <- function(in_dat, con, out_table, mod_type, per_chrom_fun,
-                                       loci_per_batch = 1000L, allow_empty = FALSE, checkpoint = NULL) {
+                                       loci_per_batch = NULL, allow_empty = FALSE, checkpoint = NULL) {
   in_dat <- dplyr::mutate(in_dat, dplyr::across(
     dplyr::any_of(c("sample_name", "chrom", "region_name", "exp_group")), as.character
   ))
@@ -24,7 +58,20 @@
   on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", keys)), silent = TRUE), add = TRUE)
   data_table <- qi(basename(tempfile("_modseqr_diff_data_")))
   on.exit(try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", data_table)), silent = TRUE), add = TRUE)
-  if (!is.null(checkpoint)) .mod_catalog(con)
+  kind <- attr(per_chrom_fun, "modseqr_batch_kind") %||% "generic"
+  legacy <- FALSE
+  if (!is.null(checkpoint)) {
+    .mod_catalog(con)
+    DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS _modseqr_batch_plans (run_id VARCHAR,partition VARCHAR,loci BIGINT,PRIMARY KEY(run_id,partition))")
+    # Upgrade safety: old jobs encoded their former fixed batch width. Continue
+    # that scheme if a run already has jobs but predates persisted plans.
+    legacy <- DBI::dbGetQuery(con, paste0("SELECT EXISTS(SELECT 1 FROM _modseqr_batch_plans WHERE partition='legacy' AND run_id=",
+      .mod_qs(con, checkpoint), ") OR (EXISTS(SELECT 1 FROM _modseqr_jobs WHERE run_id=",
+      .mod_qs(con, checkpoint), ") AND NOT EXISTS(SELECT 1 FROM _modseqr_batch_plans WHERE run_id=",
+      .mod_qs(con, checkpoint), ")) AS legacy"))$legacy
+    if (legacy) DBI::dbExecute(con, paste0("INSERT OR IGNORE INTO _modseqr_batch_plans VALUES (",
+      .mod_qs(con, checkpoint), ",'legacy',0)"))
+  }
   wrote_any <- DBI::dbExistsTable(con, out_table)
   for (chr in chroms) {
     partition <- .window_signature(list(chrom = chr))
@@ -57,8 +104,8 @@
       # for each small batch would otherwise rescan a large cohort repeatedly.
       DBI::dbExecute(con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT s.*, k._batch_id
       FROM (%s) s JOIN %s k ON %s ORDER BY k._batch_id", data_table, src, keys, predicate))
-      n_samples <- DBI::dbGetQuery(con, paste("SELECT COUNT(DISTINCT sample_name) AS n FROM", data_table))$n
-      batch_loci <- min(loci_per_batch, max(1, floor(min(250000, .mod_buffer_rows(length(colnames(in_dat)))) / max(1, n_samples))))
+      batch_loci <- .mod_diff_batch_loci(con, data_table, group_vars, kind, loci_per_batch,
+        checkpoint, .window_signature(list(chrom = chr, block = block)), legacy, length(colnames(in_dat)))
       for (lo in seq(1, total, by = batch_loci)) {
         unit <- .window_signature(list(chrom = chr, block = block, lo = lo, batch_loci = batch_loci))
         if (.mod_job_done(con, checkpoint, unit)) next
@@ -112,7 +159,7 @@
 
 .calc_diff_stream_parallel <- function(mod_db, input_table, mod_counts_col, cases, controls,
                                        min_sites, min_cov_sample, min_cov_group, con, out_table,
-                                       mod_type, calc_type, n_cores, loci_per_batch = 1000L, checkpoint = NULL, model_spec = NULL) {
+                                       mod_type, calc_type, n_cores, loci_per_batch = NULL, checkpoint = NULL, model_spec = NULL) {
   n_cores <- .window_integer(n_cores, "n_cores", 1024)
   in_dat <- .build_diff_in_dat(
     con, input_table, mod_counts_col, cases, controls,
@@ -188,7 +235,7 @@
 }
 
 .calc_diff_parallel_worker <- function(chrom, export_dir, mod_type, calc_type,
-                                       memory_limit = "256MB", loci_per_batch = 1000L,
+                                       memory_limit = "256MB", loci_per_batch = NULL,
                                        input_columns = NULL, durable = FALSE, worker_ids = NULL, model_spec = NULL) {
   scratch <- tempfile("worker_", tmpdir = export_dir)
   dir.create(scratch)
