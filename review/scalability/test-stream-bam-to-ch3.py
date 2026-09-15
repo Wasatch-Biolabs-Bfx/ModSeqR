@@ -1,0 +1,77 @@
+"""Small correctness and failure tests; no server or real data required."""
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+spec = importlib.util.spec_from_file_location('stream_ch3', Path(__file__).with_name('stream-bam-to-ch3.py'))
+stream = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stream)
+
+
+def records():
+    values = dict(read_id=['full-uuid-1','full-uuid-2','full-uuid-3','full-uuid-4'],
+                  chrom=['chr1']*4, forward_read_position=[1,2,3,4],
+                  ref_position=[0,11,20,0], ref_mod_strand=['+','-','+','-'],
+                  read_length=[100]*4, query_kmer=['CG','CG','CA','CG'],
+                  call_prob=[.4,.9,.99,.5],call_code=['m','h','-','m'],
+                  base_qual=[10]*4,flag=[0,16,0,16],alignment_start=[0]*4,
+                  alignment_end=[100]*4,canonical_base=['C']*4,inferred=[False]*4)
+    return pa.record_batch({k:pa.array(values[k],type=t) for k,t in stream.TYPES.items()})
+
+
+class StreamTests(unittest.TestCase):
+    def test_coordinates_and_fragment_identity(self):
+        table = stream.transform(records(), 'sample')
+        self.assertEqual(table['start'].to_pylist(), [0,10,20])
+        self.assertEqual(table['end'].to_pylist(), [2,12,21])
+        self.assertEqual(table['read_position'].to_pylist(), [1,2,3])
+        self.assertEqual(table['read_id'].to_pylist(), ['full-uuid-1','full-uuid-2','full-uuid-3'])
+        self.assertEqual(table['call_prob'].to_pylist(), [.4,.9,.99])
+
+    def test_reject_invalid_probability(self):
+        batch=records();i=batch.schema.get_field_index('call_prob')
+        for bad in (1.1,float('nan'),-0.1):
+            changed=batch.set_column(i,'call_prob',pa.array([bad,.9,.99,.5]))
+            with self.assertRaises(ValueError):stream.transform(changed,'sample')
+
+    def test_bounded_shards_and_exact_rows(self):
+        batch=records();columns=batch.schema.names
+        lines=['\t'.join(columns)]
+        for row in batch.to_pylist():
+            lines.append('\t'.join(str(row[k]).lower() if isinstance(row[k],bool) else str(row[k]) for k in columns))
+        data=('\n'.join(lines)+'\n').encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            result=stream.convert_tsv(io.BytesIO(data),Path(tmp),'sample',row_group=1,shard_rows=2,min_free=0)
+            self.assertEqual(result['rows'],3)
+            self.assertEqual(result['invalid_reverse_zero_rows'],1)
+            self.assertEqual([r['rows'] for r in result['files']],[2,1])
+            for record in result['files']:
+                self.assertEqual(stream.sha256(Path(tmp)/record['file']),record['sha256'])
+                self.assertEqual(pq.read_metadata(Path(tmp)/record['file']).num_rows,record['rows'])
+            with tempfile.TemporaryDirectory() as full:
+                with self.assertRaisesRegex(RuntimeError,'free-space reserve'):
+                    stream.convert_tsv(io.BytesIO(data),Path(full),'sample',row_group=1,shard_rows=2,min_free=10**30)
+                self.assertEqual(list(Path(full).glob('*.ch3')),[])
+
+    def test_source_fingerprint_and_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'source';path.write_bytes(b'example source\x00'*1000);s=path.stat()
+            command=['python3','-c',stream.REMOTE_READER,str(path),str(s.st_size),str(s.st_mtime_ns)]
+            result=subprocess.run(command,capture_output=True,check=True)
+            self.assertEqual(result.stdout,path.read_bytes())
+            report=json.loads(result.stderr.decode().split('MODSEQR_SOURCE ')[1])
+            self.assertEqual(report,dict(bytes=s.st_size,sha256=stream.sha256(path)))
+            command[-1]=str(s.st_mtime_ns-1)
+            failed=subprocess.run(command,capture_output=True)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertEqual(failed.stdout,b'')
+
+
+if __name__=='__main__':unittest.main()

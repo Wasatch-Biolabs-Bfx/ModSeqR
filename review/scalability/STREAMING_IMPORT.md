@@ -1,0 +1,125 @@
+# Streaming server BAMs into local CH3 files
+
+`stream-bam-to-ch3.py` runs a sequential, bounded-memory pipeline:
+
+```
+server BAM reader → SSH → local modkit extract calls → Arrow batches → CH3 shards
+```
+
+Neither a full BAM nor a full intermediate TSV is saved locally. The server only
+needs Python 3 and read permission. Local requirements are Python 3, PyArrow and
+modkit; the initial qualification used PyArrow 24.0.0 and modkit 0.4.5 on macOS.
+The transport uses an existing authenticated SSH control socket, without storing
+passwords in scripts or manifests.
+
+## Preserved data and selection
+
+New archives preserve complete read IDs, forward-oriented read positions,
+alignment bounds, read length, base quality, alignment flags, modification calls,
+their probabilities, canonical bases and the inferred-call indicator. Reads are
+selected using modkit's primary-alignment default and `--mapped-only`.
+`--no-filtering` retains low-confidence calls for downstream filtering and avoids
+an initial threshold-estimation pass over a non-seekable BAM stream.
+
+Two-base query context is extracted. CpG strand normalization matches
+`make_mod_archive()`: forward CpG calls span `[position, position+2)` and reverse
+CpG calls span `[position-1, position+1)`. Reverse calls at reference position zero
+are counted and excluded, matching the existing converter. Other contexts retain
+their single-base intervals. This uses query context, not a reference-FASTA CpG
+filter. Alignment bounds are not claims about the physical insert's exact bounds.
+
+The official [modkit extraction documentation](https://nanoporetech.github.io/modkit/intro_extract.html)
+describes stream output, primary-alignment selection, mapped-only extraction and
+the meaning of its output columns. The installed version's help was also checked.
+
+## Storage, validation and restart
+
+The default row group contains 131,072 rows; a CH3 shard contains at most
+8,388,608 rows. The TSV reader uses 4 MiB input blocks, and modkit uses a
+100-read queue with four threads. Input backpressure bounds queued data. These
+settings are conservative limits, not a demonstrated throughput optimum for every
+BAM or machine.
+
+Each source's size and modification time must match the inventory before reading.
+The reader checks the open file and pathname again at EOF. Both endpoints compute
+SHA-256 over the streamed BAM bytes, and the byte count must match the inventory.
+Publication requires successful SSH and modkit exit statuses, matching digests,
+valid call coordinates/probabilities, nonzero output, and a modkit summary reporting
+zero failed reads. Modkit's separately counted skipped reads include unselected
+alignments and reads without modification information; those counts remain in logs.
+
+Every closed CH3 shard has its Parquet row count checked and its own SHA-256 saved.
+The archive is published to `samples/SAMPLE/` only after the entire source succeeds.
+`complete.json` records source identity, settings, counts, checksums and the final
+modkit diagnostics. Samples under `incomplete/` are not finished archives and must
+not be ingested. AppleDouble `._*` files on ExFAT are metadata sidecars, not CH3
+shards; use the filenames in `complete.json` when constructing an import list.
+
+Restarting verifies completed sample checksums and skips them. A failed BAM restarts
+from its beginning and replaces only the matching, script-owned incomplete output.
+There is currently no within-BAM transfer checkpoint. Do not change extraction
+settings or source identities within an existing output directory. An advisory
+lock prevents two converters writing there simultaneously; `--wait-lock` queues a
+second invocation behind the active one.
+
+The writer checks a 50 GiB free-space reserve before each row group. A disk-space,
+transport, source-change or validation failure stops that invocation with logs and
+incomplete output retained. A source explicitly marked with `excluded_reason` in
+the manifest is flagged in the queue and omitted; final status reports exclusions.
+This is not a guarantee that the whole cohort fits in the available space.
+
+## Invocation
+
+The JSON inventory is a list of records containing `group`, absolute server `path`,
+`bytes` and `mtime_ns` from the server's `stat()` call. Optional `excluded_reason`
+records why an input requires attention. Separate source paths receive separate
+sample identifiers; filenames are not evidence of independent biological donors.
+
+```sh
+python3 review/scalability/stream-bam-to-ch3.py \
+  --manifest inventory.json \
+  --output /Volumes/BigData/ModSeqR-server-data \
+  --host USER@SERVER --socket ~/.ssh/shared.sock \
+  --groups blood cfDNA HEK neurons sperm
+```
+
+Keep the Mac awake, the external drive mounted and the authenticated SSH master
+connection open. The initial job was launched with `caffeinate -i` to prevent idle
+sleep; that does not make a disconnected server or removed drive accessible.
+Twenty-second progress messages include input bytes, output rows and observed
+throughput. `progress.json` is the latest progress snapshot, while the worker log
+records errors; a stale snapshot alone does not establish that the job is alive.
+
+## Initial qualification, 2026-09-15
+
+Five small BAM pilots were made by streaming the first 2,000 records from one file
+in each selected folder. Their outputs contain 69,778 mapped calls in total. Every
+shared archive column matches `make_mod_archive()` exactly, including full IDs,
+coordinates, read positions and probabilities; source order is normalized before
+comparison. Repeating the pipeline skipped all five verified completed samples.
+The BAM pilot streams include secondary and supplementary records, low-confidence
+calls, both reference strands and canonical/modified calls.
+
+Four automated tests additionally cover CpG strand/zero-coordinate behavior, full
+IDs and low-confidence retention, invalid probabilities, small shard boundaries,
+disk-reserve rejection, and source identity/digest validation. Run them with:
+
+```sh
+python3 review/scalability/test-stream-bam-to-ch3.py
+Rscript review/scalability/validate-stream-archive.R PILOT_TSV_DIR PILOT_OUTPUT_DIR REPORT.csv
+```
+
+The real source inventory contains 102 BAMs totaling 8.075 TB. One has an invalid
+compression header and is flagged, leaving 101 queued sources. Existing CH3 files
+are retained remotely; the inspected legacy archive shortens read IDs and lacks
+read positions, so the queued conversion regenerates archives from usable BAMs.
+The initial full blood stream ran at roughly 11–13 MiB/s. Its first completed shard
+held 8,388,608 rows in 64 row groups (74,573,802 bytes); a row-group read confirmed
+preserved 36-character IDs and fragment fields. A spot check measured approximately
+152 MiB RSS for the Python converter and 24 MiB for modkit, not whole-run peaks.
+
+Full-source conversion was still running when this implementation was committed.
+These results validate the pilot and streaming setup, not completion or complete
+biological validation of the dataset. Real inventories, source filenames, progress
+and logs remain in ignored local files; the full CH3 outputs are on the external
+drive. The package's statistical and analysis algorithms are unchanged.
