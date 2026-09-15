@@ -123,3 +123,26 @@ These results validate the pilot and streaming setup, not completion or complete
 biological validation of the dataset. Real inventories, source filenames, progress
 and logs remain in ignored local files; the full CH3 outputs are on the external
 drive. The package's statistical and analysis algorithms are unchanged.
+
+## Parallel transfer check
+
+A second, disjoint BAM was converted concurrently to test whether more local
+workers improve throughput. During the initial overlap, the original stream fell
+to roughly 9 MiB/s while the second averaged roughly 8 MiB/s, versus approximately
+16–17 MiB/s for the original stream before the test. A bounded 512 MiB transfer-only
+probe during the overlap averaged 5.48 MiB/s and competed with both conversions;
+that probe's interval is not a clean two-worker comparison. After the test stream
+finished, the original stream achieved 21.71 MiB/s over a 40-second interval.
+
+These short observations use changing genomic content and different BAMs; they
+are not a controlled scalability curve. They show no sustained aggregate gain
+from two workers on this connection, and point to the shared transfer path as the
+current constraint. Local and server transfer processes were not exhausting the
+available CPU or memory. The original single-stream queue was therefore retained.
+
+The 2,633,930,093-byte test BAM completed in 327.19 seconds, yielding 12,037,800
+calls in 186,539,779 CH3 bytes. Its validated output was moved into the main
+collection, where the normal queue will verify and skip it. No BAM transfer or
+conversion is left duplicated by this test. Concurrent jobs on a faster connection
+can use separate output directories and disjoint input manifests; the existing
+directory lock must not be bypassed for overlapping writers.
