@@ -146,3 +146,25 @@ collection, where the normal queue will verify and skip it. No BAM transfer or
 conversion is left duplicated by this test. Concurrent jobs on a faster connection
 can use separate output directories and disjoint input manifests; the existing
 directory lock must not be bypassed for overlapping writers.
+
+## Stream failure containment
+
+A source stream stopped partway through a BAM while modkit 0.4.5 repeatedly
+logged a truncated-record error. The original free-space check ran only when
+writing CH3 row groups, so a stalled data pipeline could still fill the drive
+with diagnostics. The incomplete sample was not published.
+
+An independent watchdog now checks upstream exit codes, feeder exceptions,
+premature input EOF, free space, diagnostic size, and lack of input/output
+progress. It kills both children on failure to release blocked pipe operations
+and records a failed status. Defaults are a 300-second stall timeout and 256 MiB
+per diagnostic log (`--stall-seconds`, `--max-log-mib`). A child process file-size
+limit also prevents modkit logs from growing beyond the configured limit between
+watchdog checks; its stdout pipe is unaffected. A failed sample stops the queue
+for review and can be retried from its beginning. Data conversion settings and
+completed-sample fingerprints are unchanged.
+
+Tests cover stalled children, upstream and feeder failures, truncated input,
+low disk space, log limits, progress-report failure, kernel enforcement, and
+sample publication: a valid fixture completes, while a runaway logger stays
+incomplete and leaves bounded diagnostics.

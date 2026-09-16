@@ -4,8 +4,13 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
+from concurrent.futures import Future
+from unittest import mock
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -27,6 +32,89 @@ def records():
 
 
 class StreamTests(unittest.TestCase):
+    def test_sample_success_and_runaway_log_never_publishes_partial(self):
+        batch = records()
+        lines = ['\t'.join(batch.schema.names)]
+        for row in batch.to_pylist():
+            lines.append('\t'.join(str(row[k]).lower() if isinstance(row[k], bool) else str(row[k]) for k in batch.schema.names))
+        tsv = '\n'.join(lines) + '\n'
+        for runaway in (False, True):
+            with self.subTest(runaway=runaway), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / 'source.bam'; source.write_bytes(b'fake source bytes')
+                fake = root / 'fake-modkit'
+                body = ('while True: f.write("error" * 1000); f.flush()' if runaway else
+                        'f.write("failed 0 reads\\n"); f.close()')
+                fake.write_text(f'#!{sys.executable}\nimport sys\nsys.stdin.buffer.read()\nsys.stdout.write({tsv!r})\nsys.stdout.flush()\nf=open(sys.argv[sys.argv.index("--log-filepath")+1],"w")\n' + body + '\n')
+                fake.chmod(0o755)
+                args = SimpleNamespace(output=str(root / 'out'), row_group=1, shard_rows=2,
+                                       min_free_gib=0, max_log_mib=.01, stall_seconds=2,
+                                       local_input=True, modkit=str(fake), threads=1)
+                (root / 'out').mkdir()
+                s = source.stat()
+                item = dict(group='test', path=str(source), bytes=s.st_size, mtime_ns=s.st_mtime_ns)
+                if runaway:
+                    with self.assertRaises(RuntimeError): stream.run_sample(item, args, 'fixture')
+                    self.assertEqual(list((root / 'out').glob('samples/*/complete.json')), [])
+                    self.assertEqual(json.loads((root / 'out/progress.json').read_text())['status'], 'failed')
+                    log = next((root / 'out/incomplete').glob('*/modkit-debug.log'))
+                    self.assertLessEqual(log.stat().st_size, int(.01 * 1024**2))
+                else:
+                    result = stream.run_sample(item, args, 'fixture')
+                    self.assertEqual(result['rows'], 3)
+                    self.assertEqual(result['source_sha256'], stream.sha256(source))
+                    self.assertEqual(len(list((root / 'out').glob('samples/*/complete.json'))), 1)
+
+    def test_watchdog_unblocks_stalled_children(self):
+        cases = ('stall', 'source_failure', 'short_stream', 'feeder_failure', 'low_space', 'log_limit', 'report_failure')
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                children = [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']) for _ in range(2)]
+                future = Future()
+                failure = []
+                free = 1000000
+                report = lambda: None
+                if case == 'source_failure':
+                    children[0].kill(); children[0].wait()
+                elif case == 'short_stream':
+                    future.set_result('digest')
+                elif case == 'feeder_failure':
+                    future.set_exception(BrokenPipeError('test broken pipe'))
+                elif case == 'low_space':
+                    free = 0
+                elif case == 'log_limit':
+                    (directory / 'modkit-debug.log').write_bytes(b'x' * 1024)
+                elif case == 'report_failure':
+                    def report():
+                        raise OSError('test failed progress write')
+                stop = threading.Event()
+                try:
+                    with mock.patch.object(stream.shutil, 'disk_usage', return_value=type('Usage', (), {'free': free})()):
+                        watcher = threading.Thread(target=stream.supervise_stream, args=(
+                            stop, *children, future, {'bytes': 0, 'rows': 0}, 100, directory,
+                            1, 1024, .1, failure, report), kwargs={'interval': .01, 'report_interval': .02})
+                        watcher.start(); watcher.join(timeout=3)
+                        self.assertFalse(watcher.is_alive())
+                        self.assertEqual(len(failure), 1)
+                        for child in children:
+                            self.assertNotEqual(child.wait(timeout=3), 0)
+                finally:
+                    stop.set()
+                    for child in children:
+                        if child.poll() is None: child.kill()
+                        child.wait()
+
+    def test_kernel_log_limit_does_not_limit_stdout_pipe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'debug.log'
+            code = 'import sys; sys.stdout.buffer.write(b"x"*8192); sys.stdout.flush(); open(sys.argv[1],"wb").write(b"y"*8192)'
+            p = subprocess.run([sys.executable, '-c', stream.LIMIT_FILE_WRITES, '1024',
+                                sys.executable, '-c', code, str(path)], capture_output=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(len(p.stdout), 8192)
+            self.assertLessEqual(path.stat().st_size, 1024)
+
     def test_coordinates_and_fragment_identity(self):
         table = stream.transform(records(), 'sample')
         self.assertEqual(table['start'].to_pylist(), [0,10,20])

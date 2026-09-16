@@ -26,6 +26,12 @@ import pyarrow.csv as csv
 import pyarrow.parquet as pq
 
 VERSION = 1
+LIMIT_FILE_WRITES = '''
+import os,resource,sys
+limit=int(sys.argv[1])
+resource.setrlimit(resource.RLIMIT_FSIZE,(limit,limit))
+os.execvp(sys.argv[2],sys.argv[2:])
+'''
 REMOTE_READER = r'''
 import sys,os,json,hashlib
 path=sys.argv[1];size=int(sys.argv[2]);mtime=int(sys.argv[3])
@@ -179,6 +185,51 @@ def sample_key(item):
     return f"{item['group']}__{safe}__{suffix}"
 
 
+def supervise_stream(stop, source, extract, feeder, progress, expected_bytes,
+                     directory, min_free, max_log_bytes, stall_seconds, failure,
+                     report, interval=1, report_interval=20):
+    """Check failures independently of the potentially blocked Arrow reader."""
+    previous = (progress['bytes'], progress['rows'])
+    changed = reported = time.monotonic()
+    try:
+        while not stop.wait(interval):
+            now = time.monotonic()
+            current = (progress['bytes'], progress['rows'])
+            if current != previous:
+                previous, changed = current, now
+            for name, process in [('source', source), ('modkit', extract)]:
+                code = process.poll()
+                if code is not None and code != 0:
+                    raise RuntimeError(f'{name} exited with status {code}; see sample logs')
+            if feeder.done():
+                error = feeder.exception()
+                if error is not None:
+                    raise RuntimeError(f'BAM stream feeder failed: {error}') from error
+                if progress['bytes'] != expected_bytes:
+                    raise RuntimeError(f'Truncated BAM stream: received {progress["bytes"]} of {expected_bytes} bytes')
+            if shutil.disk_usage(directory).free < min_free:
+                raise RuntimeError('Stopped at the configured free-space reserve (watchdog)')
+            for name in ('modkit-debug.log', 'modkit.log', 'source.log'):
+                path = directory / name
+                if path.exists() and path.stat().st_size >= max_log_bytes:
+                    raise RuntimeError(f'Diagnostic log reached its size limit: {name}')
+            if now - changed >= stall_seconds:
+                raise RuntimeError(f'No BAM or CH3 progress for {stall_seconds:g} seconds')
+            if now - reported >= report_interval:
+                report()
+                reported = now
+    except Exception as error:
+        failure.append(error)
+        # Closing both child processes releases blocked pipe reads/writes.
+        # Do not wait for the Arrow reader to return before stopping log growth.
+        for process in (source, extract):
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+
+
 def run_sample(item, args, modkit_version):
     sample = sample_key(item)
     root = Path(args.output)
@@ -215,19 +266,24 @@ def run_sample(item, args, modkit_version):
     command = [args.modkit, 'extract', 'calls', '-', '-', '--no-filtering', '--mapped-only',
                '--kmer-size', '2', '--threads', str(args.threads), '--queue-size', '100',
                '--suppress-progress', '--log-filepath', str(work / 'modkit-debug.log')]
+    # A kernel-enforced file-size limit stops runaway diagnostics even between
+    # watchdog polls. stdout remains a pipe, so CH3 output is not size-limited.
+    import sys
+    max_log_bytes = int(args.max_log_mib * 1024**2)
+    command = [sys.executable, '-c', LIMIT_FILE_WRITES, str(max_log_bytes)] + command
     started = time.monotonic()
     progress_state = dict(bytes=0, rows=0)
     stop_monitor = threading.Event()
 
-    def monitor():
-        while not stop_monitor.wait(20):
-            elapsed = time.monotonic() - started
-            state = dict(sample=sample, source_bytes=item['bytes'], received_bytes=progress_state['bytes'],
-                         output_rows=progress_state['rows'], elapsed_seconds=elapsed,
-                         source_MiB_s=progress_state['bytes'] / 1024**2 / elapsed)
-            atomic_json(root / 'progress.json', state)
-            print(f"{sample}: {100*state['received_bytes']/item['bytes']:.2f}% streamed, "
-                  f"{state['output_rows']:,} rows, {state['source_MiB_s']:.1f} MiB/s", flush=True)
+    def report():
+        elapsed = time.monotonic() - started
+        state = dict(sample=sample, source_bytes=item['bytes'], received_bytes=progress_state['bytes'],
+                     output_rows=progress_state['rows'], elapsed_seconds=elapsed,
+                     source_MiB_s=progress_state['bytes'] / 1024**2 / elapsed,
+                     status='running')
+        atomic_json(root / 'progress.json', state)
+        print(f"{sample}: {100*state['received_bytes']/item['bytes']:.2f}% streamed, "
+              f"{state['output_rows']:,} rows, {state['source_MiB_s']:.1f} MiB/s", flush=True)
 
     remote_log = (work / 'source.log').open('w')
     extract_log = (work / 'modkit.log').open('w')
@@ -243,17 +299,26 @@ def run_sample(item, args, modkit_version):
                     break
                 extract.stdin.write(block); digest.update(block); progress_state['bytes'] += len(block)
         finally:
-            extract.stdin.close(); source.stdout.close()
+            try:
+                extract.stdin.close()
+            finally:
+                source.stdout.close()
         return digest.hexdigest()
 
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     feeder = executor.submit(feed)
-    watcher = threading.Thread(target=monitor, daemon=True); watcher.start()
+    failure = []
+    watcher = threading.Thread(target=supervise_stream, args=(
+        stop_monitor, source, extract, feeder, progress_state, item['bytes'], work,
+        args.min_free_gib * 1024**3, max_log_bytes, args.stall_seconds, failure, report), daemon=True)
+    watcher.start()
     print(f"START {sample}: {item['bytes']/1e9:.2f} GB source", flush=True)
     try:
         result = convert_tsv(extract.stdout, work, sample, args.row_group, args.shard_rows,
                              args.min_free_gib * 1024**3,
                              lambda rows: progress_state.update(rows=rows))
+        if failure:
+            raise failure[0]
         digest = feeder.result(timeout=120)
         source_code = source.wait(timeout=120); extract_code = extract.wait(timeout=120)
         remote_log.flush(); extract_log.flush()
@@ -273,6 +338,9 @@ def run_sample(item, args, modkit_version):
         failed = re.findall(r'failed ~?([\d,]+) reads', log_text)
         if not failed or any(int(n.replace(',', '')) for n in failed):
             raise ValueError('Missing modkit failure count or rejected malformed reads; inspect logs')
+        stop_monitor.set(); watcher.join()
+        if failure:
+            raise failure[0]
         result.update(settings=settings, source_sha256=digest, source_bytes=progress_state['bytes'],
                       seconds=time.monotonic()-started, modkit_summary=log_text)
         atomic_json(work / 'complete.json', result)
@@ -280,6 +348,20 @@ def run_sample(item, args, modkit_version):
         os.rename(work, final)
         print(f"COMPLETE {sample}: {result['rows']:,} rows in {result['seconds']/60:.1f} min", flush=True)
         return result
+    except Exception as error:
+        stop_monitor.set(); watcher.join()
+        reason = failure[0] if failure else error
+        diagnostic = dict(status='failed', sample=sample, error=str(reason),
+                          received_bytes=progress_state['bytes'], output_rows=progress_state['rows'])
+        print('FAILED ' + json.dumps(diagnostic), flush=True)
+        try:
+            atomic_json(root / 'progress.json', diagnostic)
+            atomic_json(work / 'failure.json', diagnostic)
+        except OSError:
+            pass  # The independent worker log still records a full-disk failure.
+        if reason is not error:
+            raise RuntimeError(str(reason)) from error
+        raise
     finally:
         stop_monitor.set(); watcher.join(timeout=5)
         for process in (source, extract):
@@ -305,6 +387,10 @@ def main():
     parser.add_argument('--row-group', type=int, default=131072)
     parser.add_argument('--shard-rows', type=int, default=8388608)
     parser.add_argument('--min-free-gib', type=float, default=50)
+    parser.add_argument('--max-log-mib', type=float, default=256,
+                        help='Stop a sample before any diagnostic log exceeds this size')
+    parser.add_argument('--stall-seconds', type=float, default=300,
+                        help='Stop if neither BAM input nor CH3 output advances for this long')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--wait-lock', action='store_true', help='Wait for an active conversion using this output directory')
     parser.add_argument('--local-input', action='store_true', help='For local BAM validation fixtures only')
@@ -313,6 +399,9 @@ def main():
         parser.error('Shard rows must be a positive multiple of row-group rows')
     if args.threads < 1 or args.min_free_gib < 0:
         parser.error('Invalid thread count or disk reserve')
+    if not (args.max_log_mib > 0 and args.max_log_mib < float('inf') and
+            args.stall_seconds > 0 and args.stall_seconds < float('inf')):
+        parser.error('Log limit and stall timeout must be finite and positive')
     root = Path(args.output); root.mkdir(parents=True, exist_ok=True)
     # flock prevents concurrent writers; no permanent lock ownership on a crash.
     import fcntl
