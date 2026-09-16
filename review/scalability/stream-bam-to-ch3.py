@@ -185,6 +185,15 @@ def sample_key(item):
     return f"{item['group']}__{safe}__{suffix}"
 
 
+def remove_incomplete(directory):
+    def onerror(function, path, exception):
+        # macOS may remove an AppleDouble sidecar alongside its data file,
+        # after rmtree has already enumerated both directory entries.
+        if not isinstance(exception[1], FileNotFoundError):
+            raise exception[1]
+    shutil.rmtree(directory, onerror=onerror)
+
+
 def supervise_stream(stop, source, extract, feeder, progress, expected_bytes,
                      directory, min_free, max_log_bytes, stall_seconds, failure,
                      report, interval=1, report_interval=20):
@@ -253,7 +262,7 @@ def run_sample(item, args, modkit_version):
         # Remove only our own incomplete run with exactly matching provenance.
         if json.loads((work / 'settings.json').read_text()) != settings:
             raise ValueError(f'Incomplete sample settings differ: {sample}')
-        shutil.rmtree(work)
+        remove_incomplete(work)
     work.mkdir(parents=True)
     atomic_json(work / 'settings.json', settings)
     if shutil.disk_usage(root).free < args.min_free_gib * 1024**3:

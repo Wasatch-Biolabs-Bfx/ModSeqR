@@ -32,6 +32,16 @@ def records():
 
 
 class StreamTests(unittest.TestCase):
+    def test_incomplete_cleanup_tolerates_vanishing_sidecar_only(self):
+        def vanished(directory, onerror):
+            onerror(None, str(directory / '._source.log'), (FileNotFoundError, FileNotFoundError(), None))
+        with mock.patch.object(stream.shutil, 'rmtree', side_effect=vanished):
+            stream.remove_incomplete(Path('unused-fixture'))
+        def denied(directory, onerror):
+            onerror(None, str(directory / 'source.log'), (PermissionError, PermissionError(), None))
+        with mock.patch.object(stream.shutil, 'rmtree', side_effect=denied):
+            with self.assertRaises(PermissionError): stream.remove_incomplete(Path('unused-fixture'))
+
     def test_sample_success_and_runaway_log_never_publishes_partial(self):
         batch = records()
         lines = ['\t'.join(batch.schema.names)]
