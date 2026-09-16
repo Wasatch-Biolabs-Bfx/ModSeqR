@@ -168,3 +168,37 @@ Tests cover stalled children, upstream and feeder failures, truncated input,
 low disk space, log limits, progress-report failure, kernel enforcement, and
 sample publication: a valid fixture completes, while a runaway logger stays
 incomplete and leaves bounded diagnostics.
+
+## Two-worker queue
+
+`run-dual-stream.py --config JOB.json` maintains two conversion slots for a
+shared manifest. Each slot invokes the bounded converter with four modkit
+threads by default and has separate staging and logs. A single coordinator
+owns the collection lock; a synchronized queue and per-sample locks prevent
+duplicate assignments. Every newly completed shard is read back and checked
+against its SHA-256 before atomic publication into the main `samples` folder.
+Existing published samples are checked for matching provenance and shard size
+when constructing the pending queue. A full rehash of old outputs is not
+performed at every coordinator restart.
+
+Configuration supplies `manifest`, `output`, `control`, `host`, and `socket`.
+Optional resource settings are `threads_per_worker`, `min_free_gib`,
+`max_log_mib`, and `stall_seconds`. Progress for both slots is recorded in
+`control/status.json` and the collection's `progress.json`; individual worker
+logs are retained in the control directory. Any worker failure stops new
+assignments while the other in-flight sample is allowed to finish. Restarting
+the same configuration reconstructs the pending queue from published outputs.
+
+For a live transition, optional `main_handoff` identifies the old sequential
+worker's PID, command marker, and sample to wait for before stopping its process
+group. Its next incomplete sample, if any, is adopted and restarted. Optional
+`pilot` identifies a pre-existing second worker and its verified-publication
+marker; that worker occupies the second slot until it finishes, then the slot
+starts drawing from the shared queue. The pilot sample is reserved throughout
+the transition. Failed pilot adoption stops assignment and requires review.
+
+The wired pilot initially measured about 40 MiB/s combined, versus roughly
+24–33 MiB/s with one stream. This is a short observation on different genomic
+segments, not a controlled or whole-cohort speedup estimate. The two-worker
+configuration preserves the 50 GiB shared-volume reserve, 256 MiB per-log cap,
+and five-minute no-progress timeout.
