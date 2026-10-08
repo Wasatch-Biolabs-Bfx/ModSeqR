@@ -40,11 +40,17 @@
 #' @param temp_dir Directory DuckDB uses for spill-to-disk scratch files.
 #'   If \code{NULL}, a directory beside the database is used.
 #' @param batch_size Optional integer number of \code{.ch3} files to process per batch.
-#'   If \code{NULL}, all files are processed in one batch. Only used with materialized storage.
+#'   If \code{NULL}, batches contain at most 32 files. This bounds schema checks,
+#'   external sample-count scans, and materialized imports. A large individual file
+#'   streams through DuckDB; \code{batch_size} limits files, not rows.
 #'
 #' @param storage External (default) creates a calls view over immutable CH3 files;
 #'   materialized copies filtered calls into DuckDB. External files must remain
-#'   available. Checksums are recorded once; ordinary access checks size/mtime.
+#'   available. Ordinary access checks size/mtime.
+#' @param checksum Logical; record source checksums for external storage (default
+#'   \code{TRUE}). Set \code{FALSE} to skip the extra full-file read. Size and mtime
+#'   checks remain active, but checksum verification and verified relocation require
+#'   a stored checksum baseline. Ignored for materialized storage.
 #' @details
 #' \strong{What it does}
 #' \itemize{
@@ -59,7 +65,14 @@
 #'         \code{call_code}, \code{read_length}, \code{call_prob}, \code{base_qual}, \code{flag}.
 #'         When names are not given for inputs, \code{sample_name} defaults to the file stem.
 #'         Materialized imports can be split using \code{batch_size}. External creation
-#'         reads each file for its checksum, then scans filtered calls for sample counts.
+#'         optionally reads each file for its checksum, then scans filtered calls for sample counts.
+#'         Schemas are checked in bounded batches. Compatible standard CH3 columns
+#'         use a declared reader schema; legacy files retain schema compatibility.
+#'         External sample counts are combined from bounded file batches.
+#'         The private build connection disables external-file and Parquet-metadata
+#'         caching where supported, so read buffers are not retained between batches.
+#'         Materialized batches are checkpointed to disk. DuckDB can spill supported
+#'         operations into \code{temp_dir}, within the configured scratch quota.
 #'   \item Applies pushdown filters based on \code{chrom}, \code{min_read_length},
 #'         \code{min_call_prob}, \code{min_base_qual}, and \code{flag}.
 #' }
@@ -142,8 +155,12 @@ make_mod_db <- function(ch3_files,
                         memory_limit = NULL,
                         temp_dir = NULL,
                         batch_size = NULL,
-                        storage = c("external", "materialized")) {
+                        storage = c("external", "materialized"),
+                        checksum = TRUE) {
   storage <- match.arg(storage)
+  if (!is.logical(checksum) || length(checksum) != 1L || is.na(checksum)) {
+    stop("checksum must be TRUE or FALSE.")
+  }
   start_time <- Sys.time()
   if (length(ch3_files) == 0) stop("No files provided.")
 
@@ -214,10 +231,7 @@ make_mod_db <- function(ch3_files,
   if (!grepl("\\.mod\\.db$", db_name)) db_name <- paste0(db_name, ".mod.db")
   cat("Building Database...\n")
 
-  file_batch_size <- if (is.null(batch_size)) nrow(df_files) else as.integer(batch_size[1])
-  if (!is.finite(file_batch_size) || file_batch_size < 1) {
-    stop("batch_size must be an integer >= 1 when provided.")
-  }
+  file_batch_size <- .window_integer(batch_size %||% 32L, "batch_size")
 
   # Open a private build connection with resource limits configured at engine level.
   cfg <- .resolve_duckdb_config(list(
@@ -234,6 +248,7 @@ make_mod_db <- function(ch3_files,
   if (length(DBI::dbListTables(con))) {
     stop("Target database already contains tables. Choose a new db_name to preserve existing analyses.")
   }
+  .mod_configure_build(con)
 
   # --- small mapping table (path -> optional sample_name) -------------------------
   DBI::dbWriteTable(con, "file_map", df_files, temporary = TRUE, overwrite = TRUE)
@@ -254,30 +269,12 @@ make_mod_db <- function(ch3_files,
   if (!is.null(flag)) filters <- c(filters, paste0("flag = ", as.numeric(flag)))
   where_clause <- if (length(filters)) paste("WHERE", paste(filters, collapse = " AND ")) else ""
 
-  file_list_sql <- paste0("['", paste(esc(df_files$file), collapse = "','"), "']")
-
   # --- detect schema compatibility across files ------------------------------------
-  schema_all <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT * FROM read_parquet(%s, filename = TRUE, union_by_name = TRUE) LIMIT 0",
-      file_list_sql
-    )
-  )
-
-  union_has_read_position <- "read_position" %in% names(schema_all)
-  all_have_read_position <- union_has_read_position
-  if (union_has_read_position) {
-    all_have_read_position <- all(vapply(df_files$file, function(fp) {
-      one_sql <- sprintf(
-        "SELECT * FROM read_parquet(['%s']) LIMIT 0",
-        gsub("'", "''", fp)
-      )
-      one_schema <- DBI::dbGetQuery(con, one_sql)
-      "read_position" %in% names(one_schema)
-    }, logical(1)))
-  }
-  has_read_position <- isTRUE(all_have_read_position)
+  schema <- .mod_source_schema(con, df_files$file, file_batch_size)
+  has_read_position <- schema$has_read_position
+  schema_union <- if (schema$homogeneous) "false" else "true"
+  reader_schema <- .mod_ch3_reader_schema(con, df_files$file, schema)
+  parquet_options <- if (nzchar(reader_schema)) paste0("schema=", reader_schema) else paste0("union_by_name=", schema_union)
 
   wanted_sql <- paste(
     c(
@@ -297,39 +294,22 @@ make_mod_db <- function(ch3_files,
   )
 
   if (storage == "external") {
-    message("Registering external CH3 sources and checksums...")
-    records <- .mod_source_records(df_files$file, df_files$sample_name)
+    message(if (checksum) "Registering external CH3 sources and checksums..." else "Registering external CH3 sources (without checksums)...")
+    records <- .mod_source_records(df_files$file, df_files$sample_name, checksum = checksum)
     DBI::dbWithTransaction(con, {
       DBI::dbWriteTable(con, "_modseqr_sources", records)
       DBI::dbWriteTable(con, "_modseqr_source_settings", data.frame(
-        storage = storage, projection = wanted_sql, filter_sql = where_clause
+        storage = storage, projection = wanted_sql, filter_sql = where_clause,
+        union_by_name = !schema$homogeneous, reader_schema = reader_schema
       ))
       .mod_source_view(con)
     })
   } else {
-    # --- create calls table schema once, then append file batches -------------------
-    create_calls_sql <- glue::glue("
-    CREATE TABLE calls AS
-    WITH src AS (
-      SELECT *
-      FROM read_parquet({file_list_sql}, filename = TRUE, union_by_name = TRUE)
-      LIMIT 0
-    ),
-    tagged AS (
-      SELECT
-        m.sample_name AS sample_name,
-        {wanted_sql}
-      FROM src s
-      LEFT JOIN file_map m
-        ON m.file = s.filename
-    )
-    SELECT *
-    FROM tagged
-    WHERE 1=0
-  ")
-    DBI::dbExecute(con, create_calls_sql)
+    # Initialize from header types without binding every input file at once.
+    DBI::dbExecute(con, paste("CREATE TABLE calls AS", .mod_empty_calls_sql(con, schema)))
 
     for (i in seq.int(1, nrow(df_files), by = file_batch_size)) {
+      .mod_resource_guard()
       j <- min(i + file_batch_size - 1, nrow(df_files))
       batch_files <- df_files$file[i:j]
       batch_list_sql <- paste0("['", paste(esc(batch_files), collapse = "','"), "']")
@@ -338,7 +318,7 @@ make_mod_db <- function(ch3_files,
       INSERT INTO calls
       WITH src AS (
         SELECT *
-        FROM read_parquet({batch_list_sql}, filename = TRUE, union_by_name = TRUE)
+        FROM read_parquet({batch_list_sql}, filename = TRUE, {parquet_options})
       ),
       tagged AS (
         SELECT
@@ -353,14 +333,18 @@ make_mod_db <- function(ch3_files,
       {where_clause}
     ")
       DBI::dbExecute(con, insert_sql)
+      DBI::dbExecute(con, "CHECKPOINT")
     }
   }
 
   # --- capture row counts before closing ------------------------------------------
-  sample_counts <- DBI::dbGetQuery(
-    con,
-    "SELECT sample_name, COUNT(*) AS n FROM calls GROUP BY sample_name ORDER BY sample_name"
-  )
+  if (storage == "external") {
+    sample_counts <- .mod_count_source_batches(con, records,
+                       DBI::dbReadTable(con, "_modseqr_source_settings"), file_batch_size)
+  } else {
+    sample_counts <- DBI::dbGetQuery(con,
+      "SELECT sample_name, COUNT(*) AS n FROM calls GROUP BY sample_name ORDER BY sample_name")
+  }
 
   # --- finish --------------------------------------------------------------------
   total_seconds <- as.numeric(Sys.time() - start_time, units = "secs")

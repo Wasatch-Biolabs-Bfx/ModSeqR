@@ -9,7 +9,8 @@ get_mod_sources(mod_db, verify_checksum = FALSE)
 \arguments{
 \item{mod_db}{A mod_db object.}
 
-\item{verify_checksum}{Re-read file contents to verify stored checksums.}
+\item{verify_checksum}{Re-read file contents to verify stored checksums. Requires
+a baseline recorded by make_mod_db(checksum=TRUE).}
 }
 \value{
 Source paths, samples, sizes, modification times and checksums.

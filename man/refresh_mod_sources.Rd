@@ -12,7 +12,8 @@ refresh_mod_sources(mod_db, paths = NULL, accept_changes = FALSE)
 \item{paths}{Optional new paths, in the order returned by get_mod_sources().}
 
 \item{accept_changes}{Accept different file contents. FALSE permits only relocation
-of files with matching checksums; TRUE marks existing managed results stale.}
+of files with matching checksums; TRUE marks existing managed results stale.
+If checksums were skipped at creation, TRUE is required and records a new baseline.}
 }
 \value{
 Invisibly, mod_db. No summaries are automatically recomputed.

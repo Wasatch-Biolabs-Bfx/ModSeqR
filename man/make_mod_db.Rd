@@ -16,7 +16,8 @@ make_mod_db(
   memory_limit = NULL,
   temp_dir = NULL,
   batch_size = NULL,
-  storage = c("external", "materialized")
+  storage = c("external", "materialized"),
+  checksum = TRUE
 )
 }
 \arguments{
@@ -50,11 +51,18 @@ If \code{NULL}, an internal heuristic (~50\% of detected RAM) is used.}
 If \code{NULL}, a directory beside the database is used.}
 
 \item{batch_size}{Optional integer number of \code{.ch3} files to process per batch.
-If \code{NULL}, all files are processed in one batch. Only used with materialized storage.}
+If \code{NULL}, batches contain at most 32 files. This bounds schema checks,
+external sample-count scans, and materialized imports. A large individual file
+streams through DuckDB; \code{batch_size} limits files, not rows.}
 
 \item{storage}{External (default) creates a calls view over immutable CH3 files;
 materialized copies filtered calls into DuckDB. External files must remain
-available. Checksums are recorded once; ordinary access checks size/mtime.}
+available. Ordinary access checks size/mtime.}
+
+\item{checksum}{Logical; record source checksums for external storage (default
+\code{TRUE}). Set \code{FALSE} to skip the extra full-file read. Size and mtime
+checks remain active, but checksum verification and verified relocation require
+a stored checksum baseline. Ignored for materialized storage.}
 }
 \value{
 (Invisibly) a disconnected \code{mod_db} object with five slots:
@@ -91,7 +99,14 @@ the first time a pipeline function is called, or explicitly via
         \code{call_code}, \code{read_length}, \code{call_prob}, \code{base_qual}, \code{flag}.
         When names are not given for inputs, \code{sample_name} defaults to the file stem.
         Materialized imports can be split using \code{batch_size}. External creation
-        reads each file for its checksum, then scans filtered calls for sample counts.
+        optionally reads each file for its checksum, then scans filtered calls for sample counts.
+        Schemas are checked in bounded batches. Compatible standard CH3 columns
+        use a declared reader schema; legacy files retain schema compatibility.
+        External sample counts are combined from bounded file batches.
+        The private build connection disables external-file and Parquet-metadata
+        caching where supported, so read buffers are not retained between batches.
+        Materialized batches are checkpointed to disk. DuckDB can spill supported
+        operations into \code{temp_dir}, within the configured scratch quota.
   \item Applies pushdown filters based on \code{chrom}, \code{min_read_length},
         \code{min_call_prob}, \code{min_base_qual}, and \code{flag}.
 }

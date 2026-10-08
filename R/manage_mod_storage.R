@@ -85,6 +85,7 @@ add_mod_samples <- function(mod_db, ch3_files, append_to_samples = FALSE) {
   .mod_catalog(con)
   DBI::dbWithTransaction(con, {
     DBI::dbWriteTable(con, "_modseqr_sources", new, append = TRUE)
+    .mod_update_source_schema(con, c(old$path, new$path))
     .mod_source_view(con)
     if (!identical(fields, DBI::dbListFields(con, "calls"))) stop("Source schema changed.")
     # Bind each branch separately, so union-by-name cannot hide absent required fields.
