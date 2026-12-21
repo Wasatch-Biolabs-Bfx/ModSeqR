@@ -18,6 +18,26 @@ reference:
     contents:
       - make_mod_archive
       - make_mod_db
+      - add_mod_samples
+      - convert_mod_storage
+
+  - title: "Storage, Sources & Projects"
+    desc: "Manage external CH3 sources, storage artifacts and portable projects"
+    contents:
+      - get_mod_sources
+      - refresh_mod_sources
+      - prune_mod_storage
+      - benchmark_mod_layout
+      - pack_mod_project
+      - open_mod_project
+
+  - title: "Resources & Run Status"
+    desc: "Control memory and workers, and inspect restartable runs"
+    contents:
+      - configure_mod_resources
+      - get_mod_resources
+      - get_mod_run_status
+      - get_mod_window_status
 
   - title: "Connection Management"
     desc: "Open and close persistent connections to an existing database"
@@ -37,6 +57,8 @@ reference:
     desc: "Detect and collapse differentially methylated regions"
     contents:
       - calc_mod_diff
+      - calc_mod_model
+      - discover_mod_regions
       - collapse_mod_windows
 
   - title: "Quality Control & Visualization"
@@ -59,6 +81,7 @@ reference:
       - get_mod_cpg_count
       - get_mod_stats
       - get_mod_table
+      - iterate_mod_table
       - get_mod_result
       - get_mod_tablelist
       - peek_mod_table
