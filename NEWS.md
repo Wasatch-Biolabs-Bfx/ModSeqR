@@ -8,6 +8,13 @@
   every row is returned, and a result too large for the R buffer allowance
   (`memory_mb`) still stops with an error that points to lazy access or
   `iterate_mod_table()`. An explicit `max_rows` behaves as before.
+- **`plot_mod_cov()` gains `scale` and `count_scale`.** `scale = "log10"` (the new
+  default, as in 1.3.x) bins coverage on a log scale so both the many low-coverage
+  positions and the high-coverage tail are visible; `"linear"` gives the 1.3.5 plot and
+  `"sqrt"` is an intermediate. The axis is labeled in reads on every scale, and positions
+  with zero coverage, which a log scale cannot show, are reported in a message.
+  `count_scale = "log10"` puts the observation counts on a log axis. Each scale is cached
+  separately; existing linear caches remain valid.
 
 # ModSeqR v1.3.5 Release Notes
 

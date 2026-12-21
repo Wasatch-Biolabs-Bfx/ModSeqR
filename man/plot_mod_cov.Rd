@@ -12,7 +12,9 @@ plot_mod_cov(
   max_rows = NULL,
   call_type = NULL,
   cache = TRUE,
-  cache_version = NULL
+  cache_version = NULL,
+  scale = c("log10", "linear", "sqrt"),
+  count_scale = c("linear", "log10")
 )
 }
 \arguments{
@@ -36,6 +38,15 @@ Random max_rows samples are never cached. FALSE recomputes without caching.}
 \item{cache_version}{Optional immutable input version string. NULL (default)
 validates the measured column with a content scan before reuse. Supplying a
 version skips that scan; the caller must change it whenever input values change.}
+
+\item{scale}{Scale on which coverage is binned and drawn: \code{"log10"} (default;
+most positions have a few reads and a few have thousands, so this shows both),
+\code{"linear"}, or \code{"sqrt"} (spreads out the low end less aggressively than
+log10). The axis is labeled in reads whatever the scale. Positions with zero
+coverage cannot be shown on the log10 scale and are reported in a message.}
+
+\item{count_scale}{Scale of the observation-count axis: \code{"linear"} (default) or
+\code{"log10"}, which makes the sparsely populated high-coverage tail visible.}
 }
 \value{
 Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints

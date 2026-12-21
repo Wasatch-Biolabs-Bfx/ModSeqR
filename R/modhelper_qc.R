@@ -45,7 +45,21 @@
   list(matrix = matrix, loci = coords, table = name, input_table = input_table, value = value, seed = seed, memory_mb = memory_mb)
 }
 
-.mod_qc_distribution <- function(mod_db, input_table, value, plot, save_path, max_rows, title, multiplier = 1, bins = 80, cache = TRUE, cache_version = NULL) {
+.mod_qc_scales <- c("linear", "log10", "sqrt")
+
+# SQL expression that maps a value onto the binning scale; NULL for nonpositive
+# values on the log scale, which are counted separately and left out of the bins.
+.mod_qc_transform_sql <- function(expr, scale) {
+  switch(scale,
+    linear = expr,
+    log10 = sprintf("CASE WHEN %s > 0 THEN LOG10(%s) END", expr, expr),
+    sqrt = sprintf("CASE WHEN %s >= 0 THEN SQRT(%s) END", expr, expr))
+}
+
+.mod_qc_distribution <- function(mod_db, input_table, value, plot, save_path, max_rows, title, multiplier = 1, bins = 80, cache = TRUE, cache_version = NULL,
+                                 scale = "linear", count_scale = "linear") {
+  scale <- match.arg(scale, .mod_qc_scales)
+  count_scale <- match.arg(count_scale, c("linear", "log10"))
   con <- .get_con(mod_db)
   qi <- function(x) .mod_qi(con, x)
   .modhelper_check_cols(con, input_table, value)
@@ -59,13 +73,15 @@
       .mod_fingerprint(con, paste("SELECT", qi(value), "FROM", qi(input_table)))
     } else .window_signature(list(user_version = cache_version))
     params <- list(version = 1L, value = value, multiplier = multiplier, bins = bins)
+    # Linear keeps its original cache key, so caches written by 1.3.5 stay valid.
+    if (scale != "linear") params$scale <- scale
     name <- paste0("cache_qc_distribution_", .mod_key(con, list(input_table, signature, params)))
     run <- .mod_start_run(mod_db, "qc-distribution", input_table, name, params,
       signature = signature, reuse = TRUE)
     if (run$reused) {
       result <- unserialize(DBI::dbReadTable(con, name)$payload[[1]])
       result$cache <- list(table = name, reused = TRUE, version = cache_version)
-      return(.mod_qc_distribution_result(mod_db, result, value, title, plot, save_path))
+      return(.mod_qc_distribution_result(mod_db, result, value, title, plot, save_path, count_scale))
     }
     on.exit(.mod_fail_run(con, run), add = TRUE)
   }
@@ -84,35 +100,58 @@
     paste(probabilities, collapse = ","), src
   ))
   if (!summary$n) stop("No finite observations to summarize.")
-  width <- max((summary$maximum - summary$minimum) / bins, .Machine$double.eps)
+  # Summary statistics stay in the original units; only the histogram is binned on
+  # the requested scale.
+  scaled <- sprintf("SELECT %s AS value FROM (%s) s WHERE isfinite(value)", .mod_qc_transform_sql("value", scale), src)
+  range <- DBI::dbGetQuery(con, sprintf("SELECT MIN(value) lo,MAX(value) hi,COUNT(*) FILTER (WHERE value IS NULL) excluded FROM (%s) s", scaled))
+  if (is.na(range$lo)) stop("No observations are valid on the ", scale, " scale.")
+  width <- max((range$hi - range$lo) / bins, .Machine$double.eps)
   data <- DBI::dbGetQuery(con, sprintf(
     "SELECT LEAST(%s,FLOOR((value-%s)/%s))::INTEGER bin,COUNT(*) n
-    FROM (%s) s WHERE isfinite(value) GROUP BY bin ORDER BY bin", bins - 1,
-    .window_num(summary$minimum), .window_num(width), src
+    FROM (%s) s WHERE value IS NOT NULL GROUP BY bin ORDER BY bin", bins - 1,
+    .window_num(range$lo), .window_num(width), scaled
   ))
-  data$mid <- summary$minimum + (data$bin + .5) * width
+  data$mid <- range$lo + (data$bin + .5) * width
   quantiles <- data.frame(probability = probabilities, value = unlist(summary$quantiles))
   summary$quantiles <- NULL
-  result <- list(summary = summary, quantiles = quantiles, bins = data, approximate_quantiles = TRUE, bin_width = width)
+  result <- list(summary = summary, quantiles = quantiles, bins = data, approximate_quantiles = TRUE, bin_width = width,
+                 scale = scale, excluded_from_bins = range$excluded)
   if (!is.null(run)) {
     DBI::dbWriteTable(con, run$result_table, data.frame(payload = I(list(serialize(result, NULL)))), overwrite = TRUE)
     .mod_publish(con, run)
     result$cache <- list(table = run$output_table, reused = FALSE, version = cache_version)
   }
-  .mod_qc_distribution_result(mod_db, result, value, title, plot, save_path)
+  .mod_qc_distribution_result(mod_db, result, value, title, plot, save_path, count_scale)
 }
 
-.mod_qc_distribution_result <- function(mod_db, result, value, title, plot, save_path) {
+.mod_qc_distribution_result <- function(mod_db, result, value, title, plot, save_path, count_scale = "linear") {
   print(result$summary)
   message("Quantiles are approximate; histogram counts are computed in SQL.")
   if (isTRUE(result$cache$reused)) message("Reusing cached QC distribution.")
+  scale <- result$scale %||% "linear"
+  if (isTRUE(result$excluded_from_bins > 0)) {
+    message(result$excluded_from_bins, " observation(s) cannot be shown on the ", scale, " scale and are left out of the histogram.")
+  }
   if (plot) {
     data <- result$bins
     width <- result$bin_width
-    p <- ggplot2::ggplot(data, ggplot2::aes(x = mid, y = n)) +
-      ggplot2::geom_col(width = width) +
+    # Bars are drawn as rectangles so a log count axis has a finite baseline (1).
+    base <- if (count_scale == "log10") 1 else 0
+    data$xmin <- data$mid - width / 2
+    data$xmax <- data$mid + width / 2
+    p <- ggplot2::ggplot(data) +
+      ggplot2::geom_rect(ggplot2::aes(xmin = xmin, xmax = xmax, ymin = base, ymax = n)) +
       ggplot2::theme_minimal() +
-      ggplot2::labs(title = title, x = value, y = "Observations")
+      ggplot2::labs(title = title, x = if (scale == "linear") value else paste0(value, " (", scale, " scale)"),
+                    y = "Observations")
+    # The axis is labeled in original units whatever the binning scale.
+    if (scale == "log10") {
+      p <- p + ggplot2::scale_x_continuous(breaks = function(l) seq(floor(l[1]), ceiling(l[2])),
+                                           labels = function(b) format(10^b, big.mark = ",", scientific = FALSE, trim = TRUE))
+    } else if (scale == "sqrt") {
+      p <- p + ggplot2::scale_x_continuous(labels = function(b) format(b^2, big.mark = ",", scientific = FALSE, trim = TRUE))
+    }
+    if (count_scale == "log10") p <- p + ggplot2::scale_y_log10()
     print(p)
     if (!is.null(save_path)) ggplot2::ggsave(save_path, p, width = 8, height = 6)
     attr(p, "statistics") <- result
