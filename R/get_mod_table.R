@@ -4,7 +4,9 @@
 #'
 #' @param mod_db A list containing the database file path. This should be a valid "mod_db" class object.
 #' @param table_name A string representing the name of the table to collect from the database.
-#' @param max_rows Maximum returned rows, default 100000. NULL removes the row limit; the memory guard still applies.
+#' @param max_rows Maximum returned rows. Default NULL returns every row; collection
+#'   still stops with an error if the result exceeds the R buffer allowance
+#'   (\code{memory_mb}), so a large table is never silently truncated.
 #'
 #' @param columns Optional column projection.
 #' @param filter Optional function transforming the lazy source before projection.
@@ -32,7 +34,7 @@
 #' @export
 
 get_mod_table <- function(
-  mod_db, table_name, max_rows = 100000, columns = NULL, filter = NULL,
+  mod_db, table_name, max_rows = NULL, columns = NULL, filter = NULL,
   mode = c("collect", "lazy"), memory_mb = NULL, allow_large = FALSE
 ) {
   mode <- match.arg(mode)

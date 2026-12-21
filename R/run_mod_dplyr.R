@@ -12,7 +12,9 @@
 #' @param output_table Required if `mode = "compute"`. Name of the output table to create or overwrite
 #'   with the result of `expr(tbl_ref)`.
 #'
-#' @param max_rows Maximum rows collected; default 100000, NULL removes the row limit.
+#' @param max_rows Maximum rows collected. Default NULL returns every row; collection
+#'   still stops with an error if the result exceeds the R buffer allowance
+#'   (\code{memory_mb}), so a large result is never silently truncated.
 #' @param memory_mb R collection buffer allowance in MB.
 #' @param allow_large Explicitly bypass the collection-memory guard.
 #' @param dependencies All input table names used by expr, for lineage and validation.
@@ -50,7 +52,7 @@
 
 run_mod_dplyr <- function(
   mod_db, table_name, expr, mode = c("collect", "compute", "lazy"), output_table = NULL,
-  max_rows = 100000, memory_mb = NULL, allow_large = FALSE, dependencies = table_name, resume = TRUE, reuse = TRUE, overwrite = TRUE
+  max_rows = NULL, memory_mb = NULL, allow_large = FALSE, dependencies = table_name, resume = TRUE, reuse = TRUE, overwrite = TRUE
 ) {
   mode <- match.arg(mode)
   mod_db <- .modhelper_connectDB(mod_db)

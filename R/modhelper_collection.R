@@ -1,4 +1,4 @@
-.mod_collect_query <- function(con, query, max_rows = 100000, memory_mb = NULL, allow_large = FALSE) {
+.mod_collect_query <- function(con, query, max_rows = NULL, memory_mb = NULL, allow_large = FALSE) {
   memory_mb <- memory_mb %||% .mod_resource_config()$r_mb
   if (length(memory_mb) != 1 || !is.finite(memory_mb) || memory_mb <= 0) stop("memory_mb must be positive.")
   if (!is.null(max_rows)) {

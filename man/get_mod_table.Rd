@@ -7,7 +7,7 @@
 get_mod_table(
   mod_db,
   table_name,
-  max_rows = 1e+05,
+  max_rows = NULL,
   columns = NULL,
   filter = NULL,
   mode = c("collect", "lazy"),
@@ -20,7 +20,9 @@ get_mod_table(
 
 \item{table_name}{A string representing the name of the table to collect from the database.}
 
-\item{max_rows}{Maximum returned rows, default 100000. NULL removes the row limit; the memory guard still applies.}
+\item{max_rows}{Maximum returned rows. Default NULL returns every row; collection
+still stops with an error if the result exceeds the R buffer allowance
+(\code{memory_mb}), so a large table is never silently truncated.}
 
 \item{columns}{Optional column projection.}
 
