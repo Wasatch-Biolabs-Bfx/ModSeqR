@@ -1,18 +1,21 @@
-# Plot Case vs Control Methylation Fractions with Density-Weighted Points
+# Plot Case vs Control Methylation Fractions as a Density Heatmap
 
-This function generates a scatter plot of methylation fractions in case
-vs control samples from a modification DuckDB database table, with
-optional density shading and threshold lines.
+Generates a 2-D density heatmap of \`mh_frac_case\` vs
+\`mh_frac_control\` methylation fractions from a
+differential-methylation table in a DuckDB database. Density is a
+SQL-aggregated 2-D histogram rendered as a raster layer. Optional
+threshold lines can be drawn above and below the identity line.
 
 ## Usage
 
 ``` r
 plot_mod_diff_density(
   mod_db,
-  table,
+  table_name,
   thresh = c(0.2, 0.3),
   palette = "turbo",
-  n_kde = 250
+  n_kde = 250,
+  table = NULL
 )
 ```
 
@@ -23,60 +26,52 @@ plot_mod_diff_density(
   A path to the modification DuckDB database, or an open database
   connection object.
 
-- table:
+- table_name:
 
-  A string specifying the table name within the database, containing
-  \`mh_frac_case\` and \`mh_frac_control\` columns.
+  A string specifying the table name within the database. Required
+  columns: `mh_frac_case` and `mh_frac_control`.
 
 - thresh:
 
-  A numeric vector of length 1 or 2 giving the positive and negative
-  threshold values to draw as dashed red lines above and below the
-  identity line (default is \`c(0.2, 0.3)\`). If \`NULL\`, no threshold
-  lines are drawn.
+  A numeric vector of length 1 or 2 giving offset distances from the
+  identity line at which to draw dashed red threshold lines (default
+  `c(0.2, 0.3)`). For each value `t`, lines are drawn at `y = x + t` and
+  `y = x - t`. If `NULL`, no threshold lines are drawn.
 
 - palette:
 
   A string specifying the viridis color palette for density shading
-  (default is \`"turbo"\`). Other options include \`"viridis"\`,
-  \`"plasma"\`, \`"cividis"\`, etc.
+  (default `"turbo"`). Other options include `"viridis"`, `"plasma"`,
+  `"cividis"`, etc.
 
-- size:
+- n_kde:
 
-  A numeric value controlling point size in the plot (default is
-  \`0.8\`).
+  Integer. Histogram grid resolution (legacy name), default 250,
+  maximum 500. At most n_kde squared cells are transferred to R.
+
+- table:
+
+  Deprecated. Use `table_name` instead.
 
 ## Value
 
-Invisibly returns the closed database connection object. The plot is
-printed to the current graphics device.
+Invisibly returns the `"mod_db"` object (connection closed on return).
+The plot is printed to the current graphics device. `last_result` is set
+to the `ggplot` object.
 
 ## Details
 
-This function visualizes the relationship between \`mh_frac_case\` and
-\`mh_frac_control\` methylation values by plotting them on a scatter
-plot. It optionally enhances visualization with local point density
-using the \`ggpointdensity\` package if available.
-
-Features:
-
-- If **ggpointdensity** is installed, point density is used to color
-  points.
-
-- If not installed, a fallback to plain transparent points is used.
-
-- A solid black identity line (\`y = x\`) is added for reference.
-
-- Optional threshold lines at ±\`thresh\` distance from the identity
-  line are shown as red dashed lines.
-
-The plot is limited to the \[0, 1\] range for both axes and uses a clean
-classic theme.
+The function bins paired fractions in SQL on the unit square `[0,1]²`,
+normalizes bin counts to density, and renders the surface using
+`geom_raster`. A solid black identity line (`y = x`) is overlaid for
+reference. If `thresh` is non-`NULL`, dashed red lines are added at
+`y = x ± t` for each value `t` in `thresh`. Both axes are constrained to
+`[0, 1]`.
 
 ## Examples
 
 ``` r
 if (FALSE) { # \dontrun{
-plot_mod_diff_density("my_data/my.mod.db", table = "chr5", thresh = c(0.25, 0.35))
+plot_mod_diff_density("my_data/my.mod.db", table_name = "chr5", thresh = c(0.25, 0.35))
 } # }
 ```

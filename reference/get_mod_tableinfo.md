@@ -1,8 +1,8 @@
 # Get Table Information from mod Database
 
-Provides a summary of a specified table within a \`.mod.db\` database,
-including total number of records, sample-level record counts (if
-applicable), and column names.
+Prints a summary of a specified table in a `.mod.db` database, including
+total record count, per-sample record counts (when a `sample_name`
+column exists), and column names.
 
 ## Usage
 
@@ -14,24 +14,27 @@ get_mod_tableinfo(mod_db, table_name)
 
 - mod_db:
 
-  Path to the \`.mod.db\` file or a \`mod_db\` object.
+  A `"mod_db"` object or a character path to a `.mod.db` file.
 
 - table_name:
 
-  Name of the table to summarize.
+  Character. Name of the table to summarize.
 
 ## Value
 
-Invisibly returns the closed \`mod_db\` object after summarizing the
-specified table.
+Invisibly returns a named list with elements `table` (table name),
+`num_records` (integer), `sample_counts` (data frame or `NULL`), and
+`columns` (character vector of column names).
 
 ## Examples
 
 ``` r
-# Specify the path to the database
-mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
+if (FALSE) { # \dontrun{
+get_mod_tableinfo("my_data.mod.db", table_name = "mod_windows")
 
-# Get information about the 'calls' table
-get_mod_tableinfo(mod_db = mod_db, table_name = "calls")
-#> Error in get_mod_tableinfo(mod_db = mod_db, table_name = "calls"): The database file   does not exist.
+# Capture programmatically
+info <- get_mod_tableinfo(mod_db, "mod_windows")
+info$num_records
+info$columns
+} # }
 ```

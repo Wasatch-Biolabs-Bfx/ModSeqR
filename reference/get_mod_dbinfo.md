@@ -1,7 +1,7 @@
 # Get Database Statistics
 
-Prints out a summary of the mod database, including size, tables, and
-unique sample names.
+Prints a summary of the mod database, including file size, table names,
+and unique sample names.
 
 ## Usage
 
@@ -13,19 +13,21 @@ get_mod_dbinfo(mod_db)
 
 - mod_db:
 
-  Path to the \`.mod.db\` file or a \`mod_db\` object.
+  A `"mod_db"` object or a character path to a `.mod.db` file.
 
 ## Value
 
-Invisibly returns a list of stats from the database.
+Invisibly returns a named list with elements `tables` (character vector
+of table names), `sample_names` (character vector), and `num_samples`
+(integer).
 
 ## Examples
 
 ``` r
- # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "MethylSeqR")
- 
- # Get database statistics
- get_mod_dbinfo(mod_db = mod_db)
-#> Error in get_mod_dbinfo(mod_db = mod_db): The database file  does not exist.
+if (FALSE) { # \dontrun{
+get_mod_dbinfo("my_data.mod.db")
+
+# Capture stats programmatically
+info <- get_mod_dbinfo("my_data.mod.db")   # list(tables, sample_names, num_samples)
+} # }
 ```

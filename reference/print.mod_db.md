@@ -1,8 +1,8 @@
-# Helper Function to Print Database Tables
+# Print a mod_db Object
 
-This function connects to a DuckDB database and prints the names of all
-tables currently in the database. It can also print the first few rows
-of specific tables.
+S3 print method for objects of class `"mod_db"`. Displays the database
+file path, the current active table, the connection status, and — if a
+result has been stored — the class and dimensions of `last_result`.
 
 ## Usage
 
@@ -15,38 +15,35 @@ print(mod_db)
 
 - mod_db:
 
-  A character string or an object of class mod_db representing the
-  DuckDB database to connect to.
-
-- tables:
-
-  A character vector specifying the names of tables to print. Defaults
-  to the last table given, which will print all tables. If specific
-  table names are provided, it will only print those (ex. "positions",
-  "regions", "meth_diff"). If tables ="all", the function will print out
-  all table sin the database...
+  An object of class `"mod_db"`.
 
 ## Value
 
-None. This function is called for its side effects (printing
-information).
+Called for its side effects (printing). Invisibly returns `mod_db`.
 
 ## Details
 
-The function establishes a connection to the database, retrieves the
-list of tables, and prints their names. If the specified table exists,
-it also prints the first few rows of that table. If a specified table
-does not exist, a message is printed to indicate this.
+Output example:
+
+
+    <mod_db object>
+    Database file:
+      my_data.mod.db
+    Current table:
+      mod_diff_windows
+    Connection:
+      persistent (open)
+    Last result: <matrix> [6 x 6]
+
+`last_result` is set by functions that compute an in-memory result
+(`calc_mod_samplecor`, `plot_mod_pca`, `calc_mod_diff`). Retrieve it
+with `get_mod_result(mod_db)` or `mod_db$last_result`.
 
 ## Examples
 
 ``` r
-# Specify the path to the database
- mod_files <- system.file("test_data", package = "MethylSeqR")
- mod_db <- tempfile("example_db")
- 
- # Print out tables in the database
- make_pos_db(mod_files, mod_db) |> print()
-#> Error in make_pos_db(mod_files, mod_db): could not find function "make_pos_db"
- 
+if (FALSE) { # \dontrun{
+mod_db <- calc_mod_samplecor(mod_db)
+print(mod_db)   # shows Last result: <matrix> [N x N]
+} # }
 ```

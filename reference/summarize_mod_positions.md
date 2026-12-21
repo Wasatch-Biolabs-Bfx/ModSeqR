@@ -20,10 +20,9 @@ summarize_mod_positions(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  temp_dir = tempdir(),
-  threads = NULL,
-  memory_limit = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  reuse = TRUE,
+  resume = TRUE
 )
 ```
 
@@ -42,7 +41,7 @@ summarize_mod_positions(
 
 - output_table:
 
-  Name of the destination positions table to create/extend (default
+  Name of the destination positions table to create (default
   `"positions"`).
 
 - chrs:
@@ -77,28 +76,23 @@ summarize_mod_positions(
 
 - batch_size:
 
-  Optional integer number of aggregated position rows to process per
-  batch for each sample. If `NULL`, all rows for a sample are processed
-  in one batch.
-
-- temp_dir:
-
-  Directory for DuckDB temporary files (default
-  [`tempdir()`](https://rdrr.io/r/base/tempfile.html)).
-
-- threads:
-
-  Integer DuckDB thread count. If `NULL`, uses an internal heuristic
-  (typically all-but-one core).
-
-- memory_limit:
-
-  DuckDB memory limit string (e.g., `"16384MB"`). If `NULL`, an internal
-  heuristic (~80% of RAM) is used.
+  Genomic bases per preparation/checkpoint block; NULL uses
+  configure_mod_resources().
 
 - overwrite:
 
-  If `TRUE` and `output_table` exists, it is dropped before writing.
+  Permit atomic replacement of an existing output after success.
+  Previous data are retained under a versioned name. FALSE rejects
+  replacement.
+
+- reuse:
+
+  Reuse a completed matching summary after validating its input and
+  output.
+
+- resume:
+
+  Resume committed sample/chromosome partitions after interruption.
 
 ## Value
 
@@ -110,28 +104,25 @@ summarize_mod_positions(
 - for each label in `c(unmod_label, parsed(mod_code))`:
   `<label>_counts`, `<label>_frac`.
 
+`last_result` is set to a tibble with columns `sample_name` and `n` (row
+count per sample in the output table).
+
 ## Details
 
 The function:
 
-1.  Opens a DB connection and configures DuckDB pragmas
-    (`temp_directory`, `threads`, `memory_limit`).
-
-2.  Determines the list of samples to process (all by default, or the
+1.  Determines the list of samples to process (all by default, or the
     intersection with `samples`).
 
-3.  Builds dynamic SQL to compute, per sample and position (`chrom`,
-    `start`): `num_calls`, `<label>_counts` for each requested
-    code/combination, and `<label>_frac` = `<label>_counts / num_calls`.
-    Position aggregation is computed chromosome-by-chromosome per sample
-    to reduce peak `GROUP BY` resource usage.
+2.  For each sample, iterates chromosome by chromosome and inserts
+    directly into a persistent recovery table using a CTE that
+    aggregates per position (`num_calls`, `<label>_counts`,
+    `<label>_frac`). Rows and completion markers commit together to the
+    local database/WAL; DuckDB checkpoints automatically by WAL size.
+    Unfinished blocks restart.
 
-4.  Inserts per-sample summaries into `output_table`, optionally in
-    row-count batches controlled by `batch_size`.
-
-5.  Pre-creates the `output_table` schema with the appropriate dynamic
-    columns, then inserts rows per sample. `end` is set equal to
-    `start`.
+3.  Pre-creates the `output_table` schema with the appropriate dynamic
+    columns. `end` is set to `start + 1`.
 
 Positions with `num_calls < min_num_calls` are skipped. Chromosome
 filtering is done in SQL.
@@ -150,6 +141,20 @@ to build combinations. Column labels are derived by removing spaces and
 The unmodified class is controlled by `unmod_code` (e.g., `"-"`), with a
 column name prefix set by `unmod_label` (default `"c"` for `c_counts`,
 `c_frac`).
+
+## Recovery and reuse
+
+Matching completed summaries are reused after input/output validation.
+Each sample/chromosome partition commits its rows and completion marker
+together. Repeat the same call after interruption to resume. Changed
+input or parameters require a new output name or resume=FALSE. See
+[`get_mod_run_status`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/get_mod_run_status.md).
+
+## Coordinates
+
+Positions are anchored bases with 0-based half-open intervals \[start,
+start+1). Position zero is included. Rebuild legacy position tables from
+calls to recover previously omitted observations.
 
 ## See also
 
@@ -171,9 +176,9 @@ summarize_mod_positions(
 
 # Restrict to specific samples and chromosomes, require at least 5 calls:
 summarize_mod_positions(
-  mod_db       = "my_db.mod.db",
-  samples      = c("Cortical_Neurons","Astrocytes"),
-  chrs         = c("chr1","chrX"),
+  mod_db = "my_db.mod.db",
+  samples = c("Cortical_Neurons", "Astrocytes"),
+  chrs = c("chr1", "chrX"),
   min_num_calls = 5
 )
 
@@ -185,10 +190,10 @@ summarize_mod_positions(
   unmod_label  = "u"
 )
 
-# Recreate positions table (drop if exists):
+# Recompute positions while retaining the previous version:
 summarize_mod_positions(
-  mod_db       = "my_db.mod.db",
-  overwrite    = TRUE
+  mod_db = "my_db.mod.db",
+  overwrite = TRUE, reuse = FALSE
 )
 } # }
 ```

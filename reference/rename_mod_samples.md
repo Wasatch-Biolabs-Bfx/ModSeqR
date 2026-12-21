@@ -8,7 +8,14 @@ from old names to new names. Accepts either a named character vector
 ## Usage
 
 ``` r
-rename_mod_samples(mod_db, table, samples_map, strict = TRUE, preview = TRUE)
+rename_mod_samples(
+  mod_db,
+  table_name,
+  samples_map,
+  strict = TRUE,
+  preview = TRUE,
+  table = NULL
+)
 ```
 
 ## Arguments
@@ -17,10 +24,11 @@ rename_mod_samples(mod_db, table, samples_map, strict = TRUE, preview = TRUE)
 
   Path to a `.mod.db` file or a `"mod_db"` object.
 
-- table:
+- table_name:
 
   Character scalar: the table to modify (e.g. `"positions"`,
-  `"windows"`, `"regions"`, or `"calls"`).
+  `"windows"`, `"regions"`, or `"calls"`). Required columns:
+  `sample_name`.
 
 - samples_map:
 
@@ -38,16 +46,22 @@ rename_mod_samples(mod_db, table, samples_map, strict = TRUE, preview = TRUE)
   Logical; if `TRUE`, prints a small before/after summary of distinct
   sample names.
 
+- table:
+
+  Deprecated. Use `table_name` instead.
+
 ## Value
 
 (Invisibly) the updated `"mod_db"` object (connection closed on return).
+`last_result` is set to a character vector of the distinct sample names
+after renaming.
 
 ## Examples
 
 ``` r
 if (FALSE) { # \dontrun{
 # Named character vector
-rename_mod_samples("my_db.mod.db", table = "positions",
+rename_mod_samples("my_db.mod.db", table_name = "positions",
                    samples_map = c("Astrocytes" = "Astro",
                                    "Cortical_Neurons" = "Cortical"))
 

@@ -2,9 +2,24 @@
 
 ![](reference/figures/WBL_MODSEQR.png)
 
-## Version 1.1.3
+## Version 1.3.5
 
-**(Updated July 23rd 2026)**
+This release contains the scalability foundation: restartable SQL
+windows, bounded statistical batches, and corrected 0-based half-open
+summary coordinates. It also includes [external CH3 storage, reusable
+summaries, statistical recovery and bounded
+QC](https://wasatch-biolabs-bfx.github.io/ModSeqR/review/scalability/STORAGE_RECOVERY_QC.md).
+New databases default to external storage; keep their source CH3 files
+available. Read the [migration
+notes](https://wasatch-biolabs-bfx.github.io/ModSeqR/review/scalability/MIGRATION.md)
+before reusing an existing analysis. The [six-area scalability
+guide](https://wasatch-biolabs-bfx.github.io/ModSeqR/review/scalability/SIX_AREA_IMPLEMENTATION.md)
+explains shared resource controls, portable projects, per-sample caches,
+adaptive region discovery, inside-region fragment voting,
+covariate/subject models, empirical Bayes and exact all-locus QC.
+Collection now defaults to 100,000 rows; use lazy access or iteration
+for full results. Whole-genome cohort qualification still requires real
+data.
 
 **Publication:** If you use ModSeqR in your research, please cite our
 paper in *BMC Genomics*:  
@@ -23,6 +38,11 @@ The website at
 provides the official documentation and usage guide for the tool.
 
 ## Installation
+
+The development branch includes compiled statistical routines.
+Installing it from source requires Rcpp and a C++17 compiler (Rtools on
+Windows, Xcode Command Line Tools on macOS, or a suitable compiler on
+Linux).
 
 For easy visualization and data management, we encourage you to download
 and use RStudio. RStudio download instructions can be found
@@ -129,10 +149,11 @@ or by reads
 A differential methylation analysis can be conducted on positional,
 regional, or window data using
 [`calc_mod_diff()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/calc_mod_diff.md).
-The function automatically selects an appropriate statistical test based
-on your sample sizes — beta-binomial for 2–4 replicates per group,
-Wilcoxon for 5+, or Fisher’s exact test for single-sample comparisons —
-or you can set `calc_type` manually. Use `mod_type` to specify which
+The function automatically selects a statistical test based on your
+sample sizes — Wilcoxon rank-sum for 5+ replicates per group, or
+Fisher’s exact test otherwise — or you can set `calc_type` manually.
+Available options are `"wilcox"`, `"fast_fisher"`, `"r_fisher"`,
+`"log_reg"`, and `"beta_bin"`. Use `mod_type` to specify which
 modification to test (e.g., `"mh"` for 5mC/5hmC, `"a"` for m6A), and
 `min_sites` to filter out windows with poor modification call coverage.
 After calculating methylation differences between windows, use
@@ -140,12 +161,20 @@ After calculating methylation differences between windows, use
 to collapse significant windows in a methylation dataset. This merges
 contiguous regions that meet the specified criteria.
 
-**Note:** The beta-binomial test (`calc_type = "beta_bin"`) fits a model
-at every individual locus, which can be significantly slower than other
-methods. For genome-wide window analyses, expect run times of **minutes
-to hours** depending on the number of windows and samples. Consider
-using larger window sizes, larger step sizes, or `min_sites` filtering
-the number of modification sites.
+Pooled Fisher and simple logistic tests do not model donor-level
+overdispersion. The beta-binomial test models replicate variation but
+currently assumes a shared dispersion across groups; inspect
+`fit_status` and assess the model assumptions for the experimental
+design. See the [dense-cohort and calibration
+report](https://wasatch-biolabs-bfx.github.io/ModSeqR/review/scalability/DENSE_COHORT_CALIBRATION.md)
+for measured performance and simulation results.
+
+**Memory note:** SQL tests write directly to DuckDB; R-backed tests use
+complete-locus batches controlled by `loci_per_batch`. Parallel workers
+return file paths and share the engine allowance. Database staging and
+global correction can spill; R allocations still require memory
+headroom. See the [migration
+notes](https://wasatch-biolabs-bfx.github.io/ModSeqR/review/scalability/MIGRATION.md).
 
 ### Get Database Stats
 
@@ -183,21 +212,30 @@ setwd("/home/directory/analysis")
 
 # Build database and run analysis in a pipe
 mod_db <- make_mod_db(
-  ch3_files = "../ch3_files_directory", 
-             db_name = "my_data") |>
+  ch3_files = "../ch3_files_directory",
+  db_name   = "my_data") |>
   summarize_mod_windows() |>
-  calc_mod_diff(call_type = "windows",
-              cases =
-                c("sperm"),
-              controls =
-                c("blood")) |>
-  collapse_mod_windows() 
-  
+  calc_mod_diff(input_table = "windows",
+                cases    = c("sperm"),
+                controls = c("blood")) |>
+  collapse_mod_windows()
+
+# Retrieve the last computed result without breaking the pipe
+collapsed <- get_mod_result(mod_db)
+
+# Connect to an existing database (e.g. in a new R session)
+mod_db <- connect_mod_db("my_data.mod.db")
+
+# Optionally specify resource limits at connect time
+mod_db <- connect_mod_db("my_data.mod.db",
+                          memory_limit = "32GB",
+                          threads      = 8)
+
 # Build and analyze through separate lines
 mod_db <- make_mod_db(ch3_files = "../ch3_files_directory", db_name = "my_data")
 mod_db <- summarize_mod_windows(mod_db)
-mod_db <- calc_mod_diff(mod_db, call_type = "windows", cases = c("sperm"), controls = c("blood"))
-mod_db <- collapse_mod_windows(mod_db) 
+mod_db <- calc_mod_diff(mod_db, input_table = "windows", cases = c("sperm"), controls = c("blood"))
+mod_db <- collapse_mod_windows(mod_db)
 
 # Run entire differential methylation analysis in one function
 run_mod_analysis(mod_db, 
@@ -230,6 +268,12 @@ inspect and manage your database:
 
 ``` r
 
+# Connect to an existing database (e.g. in a new R session)
+mod_db <- connect_mod_db("my_data.mod.db")
+
+# Disconnect explicitly when done (or let GC close it automatically)
+disconnect_mod_db(mod_db)
+
 # View all column names in a given table
 get_mod_cols(mod_db, "calls")
 
@@ -241,6 +285,15 @@ get_mod_dbinfo(mod_db)
 
 # Get detailed information about a specific table
 get_mod_tableinfo(mod_db, "positions")
+
+# List all tables currently in the database
+get_mod_tablelist(mod_db)
+
+# Preview a table without leaving the pipeline
+peek_mod_table(mod_db, "windows")
+
+# Retrieve the result stored by the most recent pipeline function
+get_mod_result(mod_db)
 
 # Rename sample names inside any table
 rename_mod_samples(mod_db, "positions",
@@ -305,8 +358,6 @@ included with this repository.
 
 If you have any suggestions or requested features, please email Jonathon
 Hill at <jhill@byu.edu>.
-
-## Citation
 
 If you use ModSeqR in your research, please cite:
 

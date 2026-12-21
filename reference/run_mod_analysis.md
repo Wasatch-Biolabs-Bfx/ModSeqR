@@ -1,7 +1,7 @@
 # Run Differential Analysis on Methylation Data
 
 This function performs a differential analysis on methylation data based
-on the specified call type and applies the appropriate summarization
+on the specified input table and applies the appropriate summarization
 method. It supports analysis of positions, regions, or windows. The
 function handles the summarization of methylation data and performs
 differential modification analysis based on case-control comparisons.
@@ -11,8 +11,8 @@ differential modification analysis based on case-control comparisons.
 ``` r
 run_mod_analysis(
   mod_db,
-  out_path,
-  call_type,
+  out_path = NULL,
+  input_table,
   region_file = NULL,
   window_size = 1000,
   step_size = 10,
@@ -20,7 +20,10 @@ run_mod_analysis(
   controls,
   mod_type = "mh",
   calc_type = "fast_fisher",
-  p_val_max = 0.05
+  p_val_max = 0.05,
+  call_type = NULL,
+  output_table = NULL,
+  export_all = FALSE
 )
 ```
 
@@ -38,27 +41,30 @@ run_mod_analysis(
   containing result data will be written out too. If the user does not
   provide a directory, the working directory will be used.
 
-- call_type:
+- input_table:
 
-  A character string specifying the type of data to analyze. Must be one
-  of: `"positions"`, `"regions"`, or `"windows"`. This determines the
-  summarization approach to use.
+  A character string specifying the name of the table to analyze, or one
+  of the default types: `"positions"`, `"regions"`, or `"windows"`. If
+  the table already exists in the database, summarization is skipped and
+  its type is detected automatically. If it does not exist and the value
+  is a known default type, the appropriate summarization function is run
+  first.
 
 - region_file:
 
   A character string specifying the path to the region annotation file
-  (required if \`call_type\` is \`"regions"\`). This file should be in a
-  supported format (e.g., BED, CSV, TSV).
+  (required if \`input_table\` is \`"regions"\`). This file should be in
+  a supported format (e.g., BED, CSV, TSV).
 
 - window_size:
 
   An integer specifying the window size for summarizing methylation data
-  if \`call_type\` is \`"windows"\`. The default value is 1000.
+  if \`input_table\` is \`"windows"\`. The default value is 1000.
 
 - step_size:
 
   An integer specifying the step size for sliding windows if
-  \`call_type\` is \`"windows"\`. The default value is 10.
+  \`input_table\` is \`"windows"\`. The default value is 10.
 
 - cases:
 
@@ -85,20 +91,33 @@ run_mod_analysis(
 
 - p_val_max:
 
-  The p value threshold in which significant differentially modified
-  positions/regions/windows will be written out in the final directory.
+  Adjusted p-value (FDR) cutoff for significant exports.
+
+- call_type:
+
+  Deprecated. Use `input_table` instead.
+
+- output_table:
+
+  Optional differential result name.
+
+- export_all:
+
+  Export all per-sample observations to CSV, default FALSE.
 
 ## Value
 
-The result of the differential analysis, typically in the form of a
-table or data frame with calculated statistics and p-values for each
-position, region, or window, depending on the \`call_type\`. The result
-is printed to the console.
+Invisibly returns the `"mod_db"` object (connection closed on return).
+`last_result` is set to a named character vector of exported file paths:
+`mod_diff` (full differential results), `all_cpgs` (all CpG data), and
+`sig_cpgs` (significant sites only).
 
 ## Details
 
-This function first summarizes the methylation data by the specified
-call type (positions, regions, or windows). It then proceeds with a
-differential modification analysis between the provided case and control
-samples. The analysis is tailored based on the selected modification
-type (\`mod_type\`) and calculation method (\`calc_type\`).
+This function first checks whether the specified `input_table` already
+exists in the database. If it does, summarization is skipped and the
+table type is auto-detected from its columns. If it does not exist and
+`input_table` is one of `"positions"`, `"regions"`, or `"windows"`, the
+appropriate `summarize_mod_*()` function is called first. It then
+proceeds with a differential modification analysis between the provided
+case and control samples.

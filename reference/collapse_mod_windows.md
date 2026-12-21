@@ -11,10 +11,11 @@ collapse windows once a differential modification analysis
 collapse_mod_windows(
   mod_db,
   input_table = "mod_diff_windows",
-  table_name = "collapsed_windows",
+  output_table = "collapsed_windows",
   max_distance = 1000,
   sig_cutoff = 0.05,
-  min_diff = 0.5
+  min_diff = 0.5,
+  table_name = NULL
 )
 ```
 
@@ -31,10 +32,10 @@ collapse_mod_windows(
   the columns `chrom`, `start`, `end`, `p_adjust`, and `meth_diff`.
   Default is `"mod_diff_windows"`.
 
-- table_name:
+- output_table:
 
   Character. Name of the output table to store collapsed windows
-  (default: "collapsed_windows").
+  (default: `"collapsed_windows"`).
 
 - max_distance:
 
@@ -51,10 +52,17 @@ collapse_mod_windows(
   Numeric. The minimum absolute methylation difference required for
   inclusion in the analysis (default: 0.5).
 
+- table_name:
+
+  Deprecated. Use `output_table` instead.
+
 ## Value
 
-This function does not return an object; it creates or replaces the
-\`collapsed_windows\` table in the database.
+Invisibly returns the updated `"mod_db"` object with `current_table` set
+to `output_table`. The collapsed results are written to `output_table`
+inside the database. `last_result` is set to a tibble with columns
+`sample_name` and `n` if the table contains a `sample_name` column,
+otherwise a single integer row count.
 
 ## Details
 

@@ -1,12 +1,8 @@
-# Summarize methylation in sliding windows
+# Summarize modification calls in bounded, restartable windows
 
-Aggregates call-level rows from `input_table` (typically `"calls"`) into
-per-sample window summaries written to `output_table` (default
-`"windows"`). Windows are created using a **tiling + offsets** strategy
-so that every `start` position is assigned to one or more windows
-depending on the `step_size`. For each window the function computes:
-total modification sites, total calls, per-class counts, and per-class
-fractions.
+Computes window counts using cumulative position counts and endpoint
+lookups. No position-by-offset cross product or locus data frame is
+created in R.
 
 ## Usage
 
@@ -24,10 +20,11 @@ summarize_mod_windows(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  temp_dir = tempdir(),
-  threads = NULL,
-  memory_limit = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  resume = TRUE,
+  progress = TRUE,
+  use_cache = TRUE,
+  reuse = TRUE
 )
 ```
 
@@ -35,153 +32,112 @@ summarize_mod_windows(
 
 - mod_db:
 
-  Path to a `.mod.db` DuckDB file or a `"mod_db"` object. A connection
-  is opened via internal helpers and closed/cleaned on return.
+  A mod_db object from make_mod_db() or connect_mod_db().
 
 - input_table:
 
-  Source table containing call-level records (default `"calls"`). Must
-  contain at least: `sample_name`, `chrom`, `start`, `call_code`.
+  Raw calls, or a position-count table with num_calls and the requested
+  count columns. Position inputs are anchored at start.
 
 - output_table:
 
-  Destination window table name (default `"windows"`).
+  Name of the completed window table.
 
 - window_size:
 
-  Integer window width in bases (default `1000`).
+  Positive integer window width, default 1000 bases.
 
 - step_size:
 
-  Step, in bases, used to create staggered window offsets (default
-  `10`). Offsets are `seq(1, window_size - 1, by = step_size)`.
+  Positive integer distance between window starts, default 10.
 
 - chrs:
 
-  Optional character vector of chromosome filters. If `NULL` (default),
-  all chromosomes present in the data are used.
+  Optional chromosome names; NULL selects all chromosomes.
 
 - samples:
 
-  Optional character vector of `sample_name`s to include. If `NULL`, all
-  samples present in `input_table` are processed.
+  Optional sample names; NULL selects all samples.
 
 - mod_code:
 
-  Character vector of modification specs to count (single codes or
-  `"code1 + code2"` combinations). Default `c("m","h","m + h")`.
+  Modification codes or combinations, e.g. c("m", "h", "m + h").
 
 - unmod_code:
 
-  Call code representing unmodified (default `"-"`).
+  Unmodified call code, default "-".
 
 - unmod_label:
 
-  Label used to name unmodified columns (default `"c"`).
+  Output label for unmodified counts, default "c".
 
 - min_num_calls:
 
-  Minimum total calls required for a window to be written (default `1`).
-  Windows below this threshold are skipped.
+  Minimum calls per emitted window, at least one.
 
 - batch_size:
 
-  Optional integer number of chromosomes to process per batch for each
-  sample. If `NULL`, all chromosomes for a sample are processed
-  together.
-
-- temp_dir:
-
-  Directory for DuckDB temporary files (default
-  [`tempdir()`](https://rdrr.io/r/base/tempfile.html)).
-
-- threads:
-
-  Integer DuckDB thread count. If `NULL`, an internal heuristic
-  (typically all-but-one core) is used.
-
-- memory_limit:
-
-  DuckDB memory limit string (e.g. `"16384MB"`). If `NULL`, an internal
-  heuristic (~80% of RAM) is used.
+  Maximum windows per SQL batch. NULL plans each partition from engine
+  memory, count-column width and peak local input density. Also capped
+  by the configured genomic span divided by step_size. This controls
+  window output size, not the raw input or the DuckDB memory cap.
 
 - overwrite:
 
-  If `TRUE` and `output_table` exists, it is dropped before writing.
+  Allow replacement of an existing output. Its previous contents are
+  retained under a version name recorded by get_mod_window_status().
+
+- resume:
+
+  Resume an unfinished matching run, default TRUE. Parameters and an
+  input content fingerprint must match. FALSE starts a new run and
+  retains the old run's intermediate data for inspection.
+
+- progress:
+
+  Display progress; interactive sessions show a progress bar,
+  non-interactive sessions report partitions and periodic batch
+  progress.
+
+- use_cache:
+
+  Reuse a validated position-count cache for raw input, default TRUE.
+
+- reuse:
+
+  Reuse a matching completed window summary after validating input and
+  output contents. Default TRUE; reuse=FALSE forces recomputation.
 
 ## Value
 
-(Invisibly) a `"mod_db"` object pointing to the same DB file with
-`current_table` set to `output_table`. The created table has columns:
-
-- `sample_name`, `chrom`, `start`, `end`, `num_sites`, `num_calls`,
-
-- for each label in `c(unmod_label, parsed(mod_code))`:
-  `<label>_counts`, `<label>_frac`.
+Invisibly, mod_db with current_table and per-sample output row counts in
+last_result. Use get_mod_window_status() to inspect recovery/version
+state.
 
 ## Details
 
-For each sample, the function first aggregates per-position counts from
-`input_table` (`num_calls` plus dynamically generated `<label>_counts`
-per `mod_code`/`unmod_code`). Position aggregation is computed
-chromosome-by-chromosome per sample to reduce peak `GROUP BY` resource
-usage. It then creates sliding windows by assigning each position to a
-window start computed as: \$\$temp\\start = start - ((start - offset)
-\bmod window\\size).\$\$ For each `offset` in
-`seq(1, window_size - 1, by = step_size)`, it sums counts over
-`[temp_start, temp_start + window_size - 1]` and writes:
+Windows use a zero-origin grid and 0-based half-open coordinates: \[k \*
+step_size, k \* step_size + window_size). Only windows containing calls
+are considered. Empty genomic gaps are skipped. Width need not be
+divisible by step, and step may exceed width. Calls at position zero are
+retained. Window ends are not clipped because contig lengths are not
+required.
 
-- `num_sites`: number of positions aggregated in the window
+These coordinates correct the legacy offset implementation. Existing
+tables are not relabeled or automatically migrated. Recompute summaries
+from calls to adopt the new coordinates; legacy position tables may have
+lost position zero and must first be rebuilt from calls.
 
-- `num_calls`: sum of `num_calls`
-
-- `<label>_counts`: summed counts for each label
-
-- `<label>_frac`: `<label>_counts / num_calls` (NULL if
-  `num_calls == 0`)
-
-Window aggregation can be split by chromosome groups using `batch_size`.
-Resource pragmas (`temp_directory`, `threads`, `memory_limit`) are set
-via internal heuristics unless overridden.
-
-## How modification codes work
-
-Pass `mod_code` as single codes (e.g. `"m"`, `"h"`, `"a"`) or
-combinations with `"+"` (e.g. `"m + h"`). Labels are created by removing
-spaces and `"+"` (e.g. `"m + h"` → `"mh"`). For each label the table
-includes `<label>_counts` and `<label>_frac`. The unmodified class is
-defined by `unmod_code` (default `"-"`), named using `unmod_label`
-(default `"c"` → `c_counts`, `c_frac`).
-
-## See also
-
-[`make_mod_db`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/make_mod_db.md),
-[`summarize_mod_positions`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/summarize_mod_positions.md),
-[`summarize_mod_regions`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/summarize_mod_regions.md),
-[`calc_mod_diff`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/calc_mod_diff.md)
-
-## Examples
-
-``` r
-if (FALSE) { # \dontrun{
-# Default m/h windows (1kb windows, 10bp staggered offsets)
-summarize_mod_windows("my_db.mod.db")
-
-# Custom mod codes with a novel 'a' code and stricter filtering
-summarize_mod_windows(
-  mod_db        = "my_db.mod.db",
-  mod_code      = c("a", "m + h"),
-  min_num_calls = 25,
-  window_size   = 2000,
-  step_size     = 20
-)
-
-# Limit to selected samples and chromosomes; recreate table if present
-summarize_mod_windows(
-  mod_db       = "my_db.mod.db",
-  samples      = c("Astrocytes","Blood_Plasma"),
-  chrs         = c("chr1","chrX"),
-  overwrite    = TRUE
-)
-} # }
-```
+Persistent per-sample/chromosome prefix tables and batch checkpoints
+live in the database, independently of disposable scratch. Building each
+prefix is a SQL aggregation/sort that can spill under the connection
+memory limit; it is subdivided into local prefix preparations covering
+each output block plus its window width. For cohorts with at least 32
+samples and one million input rows, a reusable sample-partitioned
+Parquet layout stores only the needed input columns beside the database.
+This avoids repeated cohort scans for long shared-prefix sample names.
+Writer groups are bounded by engine memory; completed file chunks are
+reused after size/mtime validation and travel with packed projects. No
+raw cohort data enters R. An initial fingerprint scan detects changed
+inputs on restart. Completed output is published by a transactional
+rename.

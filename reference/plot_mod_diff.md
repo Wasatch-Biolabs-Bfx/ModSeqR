@@ -9,7 +9,7 @@ table, filters and transforms the data, and generates a raster plot with
 ## Usage
 
 ``` r
-plot_mod_diff(mod_db, table)
+plot_mod_diff(mod_db, table_name, fdr_cutoff = 0.05, table = NULL)
 ```
 
 ## Arguments
@@ -20,17 +20,31 @@ plot_mod_diff(mod_db, table)
   to a DuckDB database. The database must contain a table with
   differential methylation results.
 
-- table:
+- table_name:
 
   A character string specifying the name of the table in the database
-  containing the differential methylation data. The table must contain
-  at least the following columns: \`meth_diff\` and \`p_val\`.
+  containing the differential methylation data. Required columns:
+  `meth_diff` and `p_val`.
+
+- fdr_cutoff:
+
+  Numeric. FDR (BH-adjusted p) threshold used to mark genome-wide
+  significance on the plot. When the table has a `p_adjust` column, the
+  plot adds a dashed line at the raw-p level corresponding to this FDR
+  cutoff (the largest `p_val` among windows passing it) and a subtitle
+  stating how many windows are significant. This prevents the raw-p
+  volcano from implying signal that does not survive multiple-testing
+  correction. Default `0.05`.
+
+- table:
+
+  Deprecated. Use `table_name` instead.
 
 ## Value
 
-Invisibly returns the \`mod_db\` object after closing the database
-connection. The function prints the ggplot2 raster plot to the active R
-graphics device.
+Invisibly returns the `"mod_db"` object (connection closed on return).
+The plot is printed to the active graphics device. `last_result` is set
+to the `ggplot` object.
 
 ## Details
 

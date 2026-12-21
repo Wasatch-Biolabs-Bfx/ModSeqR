@@ -63,7 +63,8 @@ trim_mod_reads(
 ## Value
 
 Invisibly returns the updated `mod_db` object, with `current_table` set
-to `output_table`.
+to `output_table`. `last_result` is set to a tibble with columns
+`sample_name` and `n` (row count per sample).
 
 ## Details
 
@@ -79,11 +80,15 @@ if (FALSE) { # \dontrun{
 trim_mod_reads(mod_db, by_frac = 0.1, trim_end = TRUE, output_table = "calls_trimmed")
 
 # Trim last 10% of reads only for Alzheimers2, keep all other samples intact
-trim_mod_reads(mod_db, by_frac = 0.1, trim_end = TRUE,
-               samples = "Alzheimers2", output_table = "calls_trimmed_A2")
+trim_mod_reads(mod_db,
+  by_frac = 0.1, trim_end = TRUE,
+  samples = "Alzheimers2", output_table = "calls_trimmed_A2"
+)
 
 # Trim both ends (5% each) for a subset of samples
-trim_mod_reads(mod_db, by_frac = 0.05, trim_start = TRUE, trim_end = TRUE,
-               samples = c("Control1", "Control2"), output_table = "calls_trimmed_controls")
+trim_mod_reads(mod_db,
+  by_frac = 0.05, trim_start = TRUE, trim_end = TRUE,
+  samples = c("Control1", "Control2"), output_table = "calls_trimmed_controls"
+)
 } # }
 ```

@@ -9,10 +9,13 @@ positional and regional methylation data.
 ``` r
 plot_mod_cov(
   mod_db,
-  call_type = "positions",
+  input_table = "positions",
   plot = TRUE,
   save_path = NULL,
-  max_rows = NULL
+  max_rows = NULL,
+  call_type = NULL,
+  cache = TRUE,
+  cache_version = NULL
 )
 ```
 
@@ -22,14 +25,15 @@ plot_mod_cov(
 
   A data base either linking to the file name or of class mod_db.
 
-- call_type:
+- input_table:
 
-  Either positions or regions data to analyze coverage on.
+  A string specifying the table name to analyze coverage on. Default is
+  `"positions"`.
 
 - plot:
 
   Logical, if `TRUE`, the function will generate a histogram of the
-  coverage data. Default is `FALSE`.
+  coverage data. Default is `TRUE`.
 
 - save_path:
 
@@ -40,19 +44,46 @@ plot_mod_cov(
   The maximum amount of rows wanted for calculation. This argument can
   help analysis run faster when there is a lot of data.
 
+- call_type:
+
+  Deprecated. Use `input_table` instead.
+
+- cache:
+
+  Persist and reuse full-data distribution summaries, default TRUE.
+  Random max_rows samples are never cached. FALSE recomputes without
+  caching.
+
+- cache_version:
+
+  Optional immutable input version string. NULL (default) validates the
+  measured column with a content scan before reuse. Supplying a version
+  skips that scan; the caller must change it whenever input values
+  change.
+
 ## Value
 
-If `plot` is `FALSE`, the function prints summary statistics and
-percentiles of the coverage data. If `plot` is `TRUE`, it prints a
-histogram of the log-transformed coverage data.
+Invisibly returns the `"mod_db"` object (connection remains reusable).
+Prints summary statistics when `plot = FALSE`, or a histogram when
+`plot = TRUE`. `last_result` is set to the `ggplot` object when
+`plot = TRUE`.
+
+## Bounded distributions
+
+Counts, moments and histogram bins are aggregated in DuckDB. Quantiles
+are approximate. With plot=FALSE, last_result contains summary,
+quantiles and bins; with plot=TRUE, these are attached to the plot as
+its statistics attribute.
 
 ## Examples
 
 ``` r
- # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
- 
- # Get coverage statistics for the 'positions' call type without plotting
- plot_mod_cov(mod_db = mod_db, call_type = "positions")
-#> Error in plot_mod_cov(mod_db = mod_db, call_type = "positions"): positions Table does not exist in the database. Check spelling or make sure you create it first.
+if (FALSE) { # \dontrun{
+# Requires an existing database with a positions table.
+mod_db <- connect_mod_db("my_data.mod.db")
+
+# Get coverage statistics for the 'positions' input table without plotting
+plot_mod_cov(mod_db = mod_db, input_table = "positions", plot = FALSE)
+disconnect_mod_db(mod_db)
+} # }
 ```

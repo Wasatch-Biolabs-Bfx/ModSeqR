@@ -19,6 +19,148 @@ using this package.
 It’s most helpful to store all the sample CH3 files from a run you want
 to analyze within a single directory to get started.
 
+## The mod_db object and piping
+
+Most ModSeqR functions return an object of class `mod_db` — a
+lightweight list that holds five pieces of state:
+
+| Slot | Contents |
+|----|----|
+| `db_file` | Path to the `.mod.db` DuckDB file on disk |
+| `current_table` | Name of the most recently written table (updated automatically) |
+| `last_result` | The most recently computed in-memory result (see below) |
+| `config` | Resource settings: `memory_limit`, `temp_dir`, `threads` (auto-detected if `NULL`) |
+| `.conn_env` | Environment holding the live DBI connection; managed automatically |
+
+Typing a `mod_db` variable — or calling
+[`print()`](https://rdrr.io/r/base/print.html) on it — shows the key
+slots:
+
+``` r
+
+print(mod_db)
+# <mod_db object>
+# Database file:
+#   my_data.mod.db
+# Current table:
+#   mod_diff_windows
+# Connection:
+#   persistent (open)
+# Last result: <matrix> [6 x 6]
+```
+
+### Connection lifecycle
+
+[`make_mod_db()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/make_mod_db.md)
+closes its build connection and returns a *disconnected* object. The
+first pipeline function call opens a connection automatically (lazy
+open). To connect to a database that already exists on disk — for
+example in a new R session — use
+[`connect_mod_db()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/connect_mod_db.md):
+
+``` r
+
+# Connect to an existing database with auto-detected resources
+mod_db <- connect_mod_db("my_analysis.mod.db")
+
+# Optionally specify resource limits
+mod_db <- connect_mod_db("my_analysis.mod.db",
+                          memory_limit = "32GB",
+                          threads      = 8,
+                          temp_dir     = "/scratch/duckdb_tmp")
+```
+
+Only one connection per database file is allowed at a time. Attempting a
+second
+[`connect_mod_db()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/connect_mod_db.md)
+to the same file while a connection is live raises a clear error:
+
+``` r
+
+mod_db2 <- connect_mod_db("my_analysis.mod.db")
+#> Error: 'my_analysis.mod.db' already has an active connection.
+#> Call disconnect_mod_db() first or let the existing object go out of scope.
+```
+
+The connection closes automatically when the `mod_db` object is
+garbage-collected. You can also close it explicitly:
+
+``` r
+
+disconnect_mod_db(mod_db)
+```
+
+### Piping
+
+Because every pipeline function returns `invisible(mod_db)`, you can
+chain them with `|>`:
+
+``` r
+
+mod_db <- make_mod_db(ch3_files, "my_db") |>
+  summarize_mod_windows()                 |>
+  calc_mod_diff(cases = c("A","B"), controls = c("C","D"))
+```
+
+### Function naming conventions
+
+ModSeqR uses verb prefixes to signal what a function returns:
+
+| Prefix | Returns | Pipe-compatible? | Examples |
+|----|----|----|----|
+| `make_*`, `summarize_*`, `calc_*`, `plot_*`, `filter_*`, `collapse_*`, `trim_*`, `classify_*`, `run_*`, `export_*`, `rename_*` | `invisible(mod_db)` | Yes | [`summarize_mod_windows()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/summarize_mod_windows.md), [`calc_mod_diff()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/calc_mod_diff.md) |
+| `get_*`, `peek_*` | A data object (tibble, list, vector) | No — ends the pipe | [`get_mod_table()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/get_mod_table.md), [`peek_mod_table()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/peek_mod_table.md) |
+
+The key rule: **`get_*` and `peek_*` functions return data, not
+`mod_db`.** They are exit points — use them to pull data out of the
+database at the end of a workflow, not as intermediate pipe steps.
+
+``` r
+
+# Pipeline steps return mod_db and can be chained
+mod_db <- make_mod_db(ch3_files, "my_db") |>
+  summarize_mod_windows()                 |>
+  calc_mod_diff(cases = c("A","B"), controls = c("C","D"))
+
+# get_* functions exit the pipe and return data
+result_df <- get_mod_table(mod_db, mod_db$current_table)
+tables    <- get_mod_tablelist(mod_db)   # character vector
+info      <- get_mod_dbinfo(mod_db)      # named list
+cols      <- get_mod_cols(mod_db, "mod_windows")  # character vector
+```
+
+### Capturing in-memory results with `get_mod_result()`
+
+Some pipeline functions compute a result that is printed to the console
+but not otherwise accessible. These functions store the result in
+`mod_db$last_result` so you can retrieve it after the pipe without
+breaking the chain:
+
+| Function | What [`get_mod_result()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/get_mod_result.md) returns |
+|----|----|
+| [`calc_mod_samplecor()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/calc_mod_samplecor.md) | Numeric correlation `matrix` |
+| [`plot_mod_pca()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/plot_mod_pca.md) | `list(pca = <prcomp object>, scores = <data frame>)` |
+| [`calc_mod_diff()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/calc_mod_diff.md) | `data.frame` preview (head) of the result table |
+
+``` r
+
+# Correlation matrix
+mod_db  <- calc_mod_samplecor(mod_db, call_type = "windows")
+cor_mat <- get_mod_result(mod_db)      # numeric matrix
+corrplot::corrplot(cor_mat)            # pass to any downstream function
+
+# PCA
+mod_db    <- plot_mod_pca(mod_db)
+pca_list  <- get_mod_result(mod_db)
+pca_list$scores                        # data frame of PC coordinates per sample
+biplot(pca_list$pca)                   # use the prcomp object directly
+
+# Differential methylation preview
+mod_db  <- calc_mod_diff(mod_db, cases = ..., controls = ...)
+preview <- get_mod_result(mod_db)      # head() of the result table
+full_df <- get_mod_table(mod_db, mod_db$current_table)  # full table
+```
+
 ## Creating `.ch3` files from a TSV (optional)
 
 If your methylation calls are in a delimited text file (e.g., from a
@@ -105,38 +247,54 @@ builds the DuckDB database from one or more `.ch3` Parquet files.
 
 It requires two arguments: `ch3_files`, which can be a directory or a
 vector of file paths, and `db_name`, which is the path where the DuckDB
-file will be created (the .mod.db suffix is added if missing).
+file will be created (the `.mod.db` suffix is added if missing).
 
 You may optionally pass a named character vector to assign explicit
 `sample_name`s; otherwise, `sample_name` is derived from the file’s
-basename by removing a trailing - (if present) and the .ch3 extension
-(e.g., Astrocytes-12.ch3 → Astrocytes, M1.combined.ch3 → M1.combined).
-Additional filters include `chrom` (vector of chromosomes to keep),
-`min_read_length` (default 50), `min_call_prob` (default 0.9),
-`min_base_qual` (default 10), and an optional `flag` filter. The
-function configures DuckDB pragmas for performance (temp directory,
-threads ≈ all-but-one core, memory ≈ 50% RAM), drops any existing
-tables, and creates a `calls` table with: `sample_name`, `chrom`,
-`start`, `end`,`read_position`, `call_code`, `read_length`, `call_prob`,
-`base_qual`, and `flag`.
+basename by removing a trailing - (if present) and the `.ch3` extension
+(e.g., `Astrocytes-12.ch3` → `Astrocytes`, `M1.combined.ch3` →
+`M1.combined`). Additional filters include `chrom` (vector of
+chromosomes to keep), `min_read_length` (default 50), `min_call_prob`
+(default 0.9), `min_base_qual` (default 10), and an optional `flag`
+filter. The function configures DuckDB resource limits at connection
+time (memory, threads, temp directory for spill-to-disk), drops any
+existing tables, and creates a `calls` table with: `sample_name`,
+`chrom`, `start`, `end`, `read_position`, `call_code`, `read_length`,
+`call_prob`, `base_qual`, and `flag`.
 
-Here is an example:
+The function returns a *disconnected* `mod_db` object. Pass it directly
+to any pipeline function — the connection opens automatically on the
+first use — or call
+[`connect_mod_db()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/connect_mod_db.md)
+in a new session to reconnect to the same file.
 
 ``` r
 
-# Example: directory of CH3 files; auto-derived sample names
-ch3_files <- system.file("TEST_DATA", package = "ModSeqR")   # adjust as needed
-mod_db    <- tempfile("example_db")
-make_mod_db(ch3_files, mod_db)
-
-# Example: explicit sample names override the fallback
-make_mod_db(
-  ch3_files = c(
-    sample1  = "/data/sample1-0.ch3",
-    sample2     = "/data/sample2.ch3"
-  ),
-  db_name   = "named_samples"
+# Build from a directory of CH3 files; auto-derived sample names
+mod_db <- make_mod_db(
+  ch3_files = "/path/to/ch3_dir",
+  db_name   = "my_db"
 )
+
+# Explicit resource caps
+mod_db <- make_mod_db(
+  ch3_files    = "/path/to/ch3_dir",
+  db_name      = "my_db",
+  memory_limit = "32GB",
+  threads      = 8
+)
+
+# Explicit sample names (override the auto-derived fallback)
+mod_db <- make_mod_db(
+  ch3_files = c(
+    Sample1 = "/data/sample1-0.ch3",
+    Sample2 = "/data/sample2.ch3"
+  ),
+  db_name = "named_samples"
+)
+
+# Reconnect to the same database in a later R session
+mod_db <- connect_mod_db("my_db.mod.db")
 ```
 
 After this step, a database is made and the raw calls table is included.
@@ -290,6 +448,33 @@ Sometimes you just want to peek at what’s in your database, check a
 table’s shape, or quickly fix sample names. The helpers below are
 lightweight wrappers around DuckDB/DBI that do exactly that.
 
+### get_mod_stats()
+
+Before or after building a database, you can compute summary statistics
+directly from a `.ch3` file using
+[`get_mod_stats()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/get_mod_stats.md).
+This operates on the raw Parquet file (not the database) and reports
+total calls, unique reads, mean read length, CpG coverage at several
+minimum-read thresholds, flag distributions, and high-confidence call
+rates.
+
+Results are printed to the console. Because the function returns the
+list *invisibly*, you can also capture it for programmatic use:
+
+``` r
+
+# Print stats to console
+get_mod_stats("sample1.ch3")
+
+# Capture for downstream use
+stats <- get_mod_stats("sample1.ch3")
+stats$num_reads
+stats$cpg_coverage
+
+# Write to a log file instead of the console
+get_mod_stats("sample1.ch3", log_file = "sample1_stats.log", silently = TRUE)
+```
+
 ### get_mod_dbinfo()
 
 Prints a quick summary of the database: on-disk size, a list of tables,
@@ -438,14 +623,13 @@ are in each group:
 - **5 or more samples in both groups** → `"wilcox"` — enough samples for
   a non-parametric rank-based test.
 
-- **2–4 samples in either group** → `"beta_bin"` — models biological
-  variability (overdispersion) across replicates while respecting
-  per-sample coverage differences.
+- **Fewer than 5 samples in either group** → `"fast_fisher"` — directly
+  compares aggregated counts.
 
-- **1 sample in either group** → `"fast_fisher"` — no replicate
-  information available; directly compares aggregated counts.
-
-A message is printed indicating which method was chosen.
+A message is printed indicating which method was chosen. You can always
+override the automatic selection by explicitly setting `calc_type`
+yourself — for example, to use `"beta_bin"` with 2–4 replicates per
+group (see *Beta-binomial test details* below).
 
 #### Why this behavior?
 
@@ -458,22 +642,13 @@ are available:
   enough samples, rank-based tests have good power and produce granular
   p-values.
 
-- **With few replicates (2–4 per group)**, the beta-binomial test is
-  preferred. The Wilcoxon test has limited power with so few values per
-  group (e.g., with 3 vs 3 samples, the smallest possible Wilcoxon
-  p-value is 0.05, which cannot survive multiple testing correction).
-  The pooled Fisher test ignores between-sample variability entirely,
-  treating all replicates as one large observation (pseudo-replication),
-  which leads to inflated significance. The beta-binomial solves both
-  problems: it models each sample’s count data individually, accounts
-  for varying coverage across samples, and explicitly estimates
-  biological variability (overdispersion) between replicates through a
-  likelihood-ratio test.
-
-- **With no replicates (1 vs 1)**, the fast Fisher’s exact test is the
-  appropriate choice. There is no between-sample variation to model, and
-  the test directly compares modification counts in a 2×2 contingency
-  table.
+- **With no or few replicates (\< 5 per group)**, the fast Fisher’s
+  exact test is used by default. The test directly compares pooled
+  modification counts in a 2×2 contingency table and does not model
+  donor variability. A small sample count does not imply low biological
+  variation. Beta-binomial modeling is available explicitly, but its
+  asymptotic p-values also need validation when there are few
+  replicates.
 
 #### Beta-binomial test details
 
@@ -502,15 +677,19 @@ Key advantages of the beta-binomial:
   (a sample with 500 calls is more informative than one with 10 calls)
 - Biological variability between replicates is explicitly modeled, not
   ignored
-- No additional R package dependencies are required (implemented in base
-  R)
+- Fits use a compiled C++ batch routine and R’s numerical optimizer
 
-**Performance note:** The beta-binomial test runs
-[`optim()`](https://rdrr.io/r/stats/optim.html) independently at every
-locus, which makes it substantially slower than the vectorized Fisher or
-Wilcoxon tests. For a typical whole-genome window analysis, expect run
-times on the order of **minutes to hours** depending on the number of
-windows, step size, and number of samples. To manage run times:
+**Model limitations:** Both groups share one dispersion parameter.
+Unequal group dispersions, coverage imbalance, informative coverage and
+small sample sizes can distort the likelihood-ratio test. Failed fits
+retain missing p-values and a `fit_status`; inspect these rather than
+discarding them silently. `meth_diff` is the difference between fitted
+group means, while the reported group fractions are unweighted
+sample-fraction means.
+
+**Performance note:** Compiled batches, analytic gradients and bounded
+database preparation reduce overhead, but runtime still depends on
+sample count, window count and convergence. To manage run times:
 
 - Use larger `window_size` and `step_size` in
   [`summarize_mod_windows()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/summarize_mod_windows.md)
@@ -520,28 +699,25 @@ windows, step size, and number of samples. To manage run times:
 
 ``` r
 
-# Auto-select: with 3 vs 3 samples, beta_bin is chosen automatically
+# Auto-select: >= 5 per group → wilcox
 calc_mod_diff(mod_db,
               call_type = "windows",
-              cases = c("case1", "case2", "case3"),
+              cases    = c("case1", "case2", "case3", "case4", "case5"),
+              controls = c("ctrl1", "ctrl2", "ctrl3", "ctrl4", "ctrl5"))
+
+# Auto-select: < 5 per group → fast_fisher
+calc_mod_diff(mod_db,
+              call_type = "windows",
+              cases    = c("case1", "case2", "case3"),
               controls = c("ctrl1", "ctrl2", "ctrl3"))
 
-# Explicitly request beta-binomial
+# Explicitly request beta-binomial for 2–4 replicates
 calc_mod_diff(mod_db,
               call_type = "windows",
-              cases = c("case1", "case2"),
-              controls = c("ctrl1", "ctrl2"),
+              cases     = c("case1", "case2", "case3"),
+              controls  = c("ctrl1", "ctrl2", "ctrl3"),
               calc_type = "beta_bin")
-
-# 1 vs 1: fast_fisher is chosen automatically
-calc_mod_diff(mod_db,
-              call_type = "windows",
-              cases = "tumor",
-              controls = "normal")
 ```
-
-You can always override the automatic selection by explicitly setting
-`calc_type` yourself.
 
 #### Site coverage filtering with `min_sites`
 
@@ -682,28 +858,36 @@ methylation or other modification fraction data from genomic positions.
 It can handle both position-based and region-based calls and supports
 visualization using ggplot2.
 
+The correlation matrix is stored in `mod_db$last_result` and can be
+retrieved with
+[`get_mod_result()`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/get_mod_result.md)
+after the call.
+
 ``` r
 
-# Specify the path to the database
-mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
- 
-# Run the correlation matrix function using the 'positions' call type and plot the results
-calc_mod_samplecor(mod_db = mod_db, call_type = "positions", plot = TRUE)
+mod_db  <- calc_mod_samplecor(mod_db = mod_db, call_type = "positions", plot = TRUE)
+
+# Capture the correlation matrix for downstream use
+cor_mat <- get_mod_result(mod_db)
 ```
 
 ### plot_mod_pca
 
 This function performs Principal Component Analysis (PCA) on methylation
-data retrieved from the database.It aggregates the methylation fraction
+data retrieved from the database. It aggregates the methylation fraction
 data based on the specified call type and prepares it for PCA analysis.
+
+The PCA result is stored in `mod_db$last_result` as a list with elements
+`pca` (the `prcomp` object) and `scores` (a data frame of PC coordinates
+per sample).
 
 ``` r
 
-# Specify the path to the database
-mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
- 
-# Calculate PCA
-plot_mod_pca(mod_db)
+mod_db   <- plot_mod_pca(mod_db)
+
+# Capture the PCA result for downstream use
+pca_list <- get_mod_result(mod_db)
+pca_list$scores   # PC coordinates per sample
 ```
 
 ### run_mod_qc

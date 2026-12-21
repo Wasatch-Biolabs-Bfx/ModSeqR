@@ -1,7 +1,7 @@
 # Get Column Names from a DuckDB Table
 
 Returns a character vector of column names from a specified table in a
-DuckDB database file.
+`.mod.db` database.
 
 ## Usage
 
@@ -13,20 +13,21 @@ get_mod_cols(mod_db, table_name)
 
 - mod_db:
 
-  Path to the DuckDB database file (e.g., \`"my_data.mod.db"\`).
+  A `"mod_db"` object or a character path to a `.mod.db` file.
 
 - table_name:
 
-  Name of the table whose column names are to be retrieved.
+  Character. Name of the table whose column names are to be retrieved.
 
 ## Value
 
-A character vector of column names from the specified table.
+Invisibly returns a character vector of column names. Also prints the
+names to the console.
 
 ## Examples
 
 ``` r
 if (FALSE) { # \dontrun{
-get_mod_cols("my_data.mod.db", "windows")
+cols <- get_mod_cols("my_data.mod.db", "mod_windows")
 } # }
 ```

@@ -15,7 +15,10 @@ get_mod_stats(
   min_reads = c(1, 5, 10, 15),
   call_prob_threshold = 0.9,
   base_qual_threshold = 10,
-  silently = FALSE
+  silently = FALSE,
+  memory_limit = NULL,
+  temp_dir = NULL,
+  threads = 2
 )
 ```
 
@@ -49,9 +52,21 @@ get_mod_stats(
 
   Logical. If `TRUE`, suppresses console output. Default: `FALSE`.
 
+- memory_limit:
+
+  DuckDB engine memory allowance; NULL uses the package default.
+
+- temp_dir:
+
+  Disk-backed spill directory; defaults beside the CH3 file.
+
+- threads:
+
+  DuckDB threads; default 2.
+
 ## Value
 
-A list containing:
+Invisibly returns a list with elements:
 
 - `num_calls`:
 
@@ -83,9 +98,14 @@ A list containing:
 
   The mean read length.
 
+The list is returned invisibly so it does not auto-print; assign it to
+capture the values programmatically:
+`stats <- get_mod_stats("file.ch3")`.
+
 ## Details
 
-The function reads the Ch3 file as a dataset and computes basic
+DuckDB scans Parquet and aggregates coverage thresholds before returning
+scalar summaries to R; per-CpG coverage is never collected. It computes
 statistics about the calls and reads. It also evaluates CpG coverage
 based on different read count thresholds, distributions of flag values,
 and counts of high-quality calls based on user-defined probability and

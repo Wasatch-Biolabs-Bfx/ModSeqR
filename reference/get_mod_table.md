@@ -6,7 +6,16 @@ table as a tibble.
 ## Usage
 
 ``` r
-get_mod_table(mod_db, table_name, max_rows = NULL)
+get_mod_table(
+  mod_db,
+  table_name,
+  max_rows = 1e+05,
+  columns = NULL,
+  filter = NULL,
+  mode = c("collect", "lazy"),
+  memory_mb = NULL,
+  allow_large = FALSE
+)
 ```
 
 ## Arguments
@@ -23,31 +32,47 @@ get_mod_table(mod_db, table_name, max_rows = NULL)
 
 - max_rows:
 
-  The maximum amount of rows wanted for calculation. This argument can
-  help analysis run faster when there is a lot of data.
+  Maximum returned rows, default 100000. NULL removes the row limit; the
+  memory guard still applies.
+
+- columns:
+
+  Optional column projection.
+
+- filter:
+
+  Optional function transforming the lazy source before projection.
+
+- mode:
+
+  collect (default) or lazy.
+
+- memory_mb:
+
+  R buffer allowance in MB; defaults to the shared resource
+  configuration.
+
+- allow_large:
+
+  Explicitly bypass the estimated collection-memory guard.
 
 ## Value
 
-A tibble containing the collected data from the specified database
-table. If the table retrieval fails, an empty tibble is returned.
+A tibble in collect mode or a lazy database table in lazy mode. Missing
+tables and oversized collections raise an error.
 
 ## Details
 
-The function establishes a connection to the DuckDB database using
-`.helper_connectDB`. It retrieves the specified table as a tibble. If an
-error occurs during table retrieval, a message with the error is
-displayed. The database connection is closed after retrieving the data,
-regardless of success or failure.
+Collection estimates scalar/string buffer size in SQL before transfer. A
+row cap returns the first available rows and prints a message when
+truncated; it is not a random sample. Lazy mode does not collect. Use
+iterate_mod_table() for full scans.
 
 ## Examples
 
 ``` r
-# Assuming mod_db is a valid database object and "positions" is a table in the database
-mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
-positions = get_mod_table(mod_db, "positions")
-#> duckdb is keeping downloaded extensions in a temporary directory:
-#> ℹ /tmp/RtmpV9o0kg/duckdb/extensions
-#> This is removed when the R session ends, so extensions are re-downloaded each session.
-#> ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
-#> Table 'positions' does not exist in the database.
+if (FALSE) { # \dontrun{
+mod_db <- "my_data.mod.db"
+positions <- get_mod_table(mod_db, "positions")
+} # }
 ```

@@ -10,14 +10,20 @@ provides visualization using ggplot2.
 ``` r
 calc_mod_samplecor(
   mod_db,
-  call_type = c("positions"),
-  value = m_frac,
+  input_table = "positions",
+  value = mh_frac,
   agg_fun = mean,
   plot = TRUE,
   save_path = NULL,
   plot_sample_order = NULL,
   plot_title = "Sample Correlation Matrix",
-  max_rows = NULL
+  max_rows = NULL,
+  call_type = NULL,
+  max_loci = 10000,
+  memory_mb = NULL,
+  seed = 1,
+  panel = NULL,
+  mode = c("panel", "exact")
 )
 ```
 
@@ -28,11 +34,11 @@ calc_mod_samplecor(
   A string. The path to the database containing ch3 files from nanopore
   data.
 
-- call_type:
+- input_table:
 
-  A character vector specifying the type of data to retrieve from the
-  database. Options are "positions", "regions", or "windows". Default is
-  "positions".
+  A string specifying the name of the table in the database from which
+  to pull the data. Default is `"positions"`. Required columns:
+  `sample_name`, `chrom`, `start`, `end`.
 
 - value:
 
@@ -42,7 +48,8 @@ calc_mod_samplecor(
 - agg_fun:
 
   Function used to aggregate when multiple rows map to the same cell
-  during pivot (e.g., duplicates in regions or windows). Default: mean.
+  during pivot (e.g., duplicates in regions or windows). Supported:
+  mean, median, min, max, sum; aggregation occurs in SQL. Default: mean.
 
 - plot:
 
@@ -62,30 +69,59 @@ calc_mod_samplecor(
 
 - max_rows:
 
-  Optional integer to randomly sample rows from the table for faster
-  runs.
+  Legacy alias for max_loci; now selects complete shared loci, not rows.
+
+- call_type:
+
+  Deprecated. Use `input_table` instead.
+
+- max_loci:
+
+  Maximum shared loci in the deterministic QC panel; default 10000.
+
+- memory_mb:
+
+  R matrix planning allowance in MB; lowers the locus limit for large
+  cohorts. NULL uses the configured r_mb allowance. Includes
+  conservative buffer estimates, not a process RSS cap.
+
+- seed:
+
+  Finite seed for deterministic SQL locus selection; default 1.
+
+- panel:
+
+  Optional precomputed panel returned internally by the QC wrapper. A
+  supplied panel must match input_table and value.
+
+- mode:
+
+  Panel (default) or exact all-locus streaming sufficient statistics.
 
 ## Value
 
-Invisibly returns the connection wrapper; prints the correlation matrix
-and (optionally) a ggplot heatmap.
+Invisibly returns the `"mod_db"` object with `last_result` set to the
+numeric correlation `matrix`. Retrieve it with `get_mod_result(mod_db)`
+or `mod_db$last_result`. Also prints the matrix and (optionally) a
+ggplot heatmap.
 
 ## Details
 
-The function connects to the mod database, pulls data for the selected
-\`call_type\`, reshapes to a samples x samples matrix, and computes
-Pearson correlations using \`use = "pairwise.complete.obs"\`. The
-\`value\` column controls which measurement is used.
+A persistent panel selects whole loci shared across samples. SQL
+aggregation bounds transfer to at most samples times selected loci.
+Missing values remain NA for positions, windows and regions. Pearson
+correlations use \`use = "pairwise.complete.obs"\`. The \`value\` column
+controls which measurement is used.
 
 ## Examples
 
 ``` r
 if (FALSE) { # \dontrun{
 # Use mh_frac (default)
-calc_mod_samplecor(mod_db = "my_data.mod.db", call_type = "positions")
+calc_mod_samplecor(mod_db = "my_data.mod.db", input_table = "positions")
 # Use m_frac
-calc_mod_samplecor(mod_db = "my_data.mod.db", call_type = "regions", value = m_frac)
+calc_mod_samplecor(mod_db = "my_data.mod.db", input_table = "regions", value = m_frac)
 # Or as a string
-calc_mod_samplecor(mod_db = "my_data.mod.db", call_type = "windows", value = "m_frac")
+calc_mod_samplecor(mod_db = "my_data.mod.db", input_table = "windows", value = "m_frac")
 } # }
 ```

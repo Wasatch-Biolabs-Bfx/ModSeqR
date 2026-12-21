@@ -21,4 +21,5 @@ remove_mod_table(mod_db, table_name)
 
 ## Value
 
-Invisibly returns the database with the removed table.
+Invisibly returns the `"mod_db"` object (connection closed on return).
+`last_result` is set to the name of the removed table (character).

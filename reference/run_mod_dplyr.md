@@ -11,8 +11,15 @@ run_mod_dplyr(
   mod_db,
   table_name,
   expr,
-  mode = c("collect", "compute"),
-  output_table = NULL
+  mode = c("collect", "compute", "lazy"),
+  output_table = NULL,
+  max_rows = 1e+05,
+  memory_mb = NULL,
+  allow_large = FALSE,
+  dependencies = table_name,
+  resume = TRUE,
+  reuse = TRUE,
+  overwrite = TRUE
 )
 ```
 
@@ -43,10 +50,34 @@ run_mod_dplyr(
   Required if \`mode = "compute"\`. Name of the output table to create
   or overwrite with the result of \`expr(tbl_ref)\`.
 
+- max_rows:
+
+  Maximum rows collected; default 100000, NULL removes the row limit.
+
+- memory_mb:
+
+  R collection buffer allowance in MB.
+
+- allow_large:
+
+  Explicitly bypass the collection-memory guard.
+
+- dependencies:
+
+  All input table names used by expr, for lineage and validation.
+
+- resume, reuse, overwrite:
+
+  Resume a matching query, reuse validated results, or replace after
+  success.
+
 ## Value
 
-If \`mode = "collect"\`, returns a data frame. If \`mode = "compute"\`,
-returns \`NULL\` invisibly.
+If `mode = "collect"`, returns a data frame directly. If
+`mode = "compute"`, invisibly returns the `"mod_db"` object (connection
+closed). In compute mode, `last_result` is set to a tibble with columns
+`sample_name` and `n` if the output table contains a `sample_name`
+column, otherwise a single integer row count.
 
 ## Examples
 

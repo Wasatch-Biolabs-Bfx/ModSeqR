@@ -6,7 +6,7 @@ closes the database.
 ## Usage
 
 ``` r
-run_mod_sql(mod_db, query)
+run_mod_sql(mod_db, query, affected_tables = NULL)
 ```
 
 ## Arguments
@@ -19,6 +19,11 @@ run_mod_sql(mod_db, query)
 
   An sql query supported by the duckdb database framework.
 
+- affected_tables:
+
+  Changed input table names. NULL conservatively marks all managed
+  outputs stale; character() declares no table changes.
+
 ## Value
 
 a mod_db object to allow piping
@@ -30,6 +35,7 @@ if (FALSE) { # \dontrun{
 # Count the number of rows in the calls table
 run_mod_sql(
   mod_db = "my_data.mod.db",
-  query = "CREATE TABLE call_count AS SELECT COUNT(*) AS num_rows FROM calls;")
+  query = "CREATE TABLE call_count AS SELECT COUNT(*) AS num_rows FROM calls;"
+)
 } # }
 ```

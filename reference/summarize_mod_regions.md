@@ -23,10 +23,10 @@ summarize_mod_regions(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  temp_dir = tempdir(),
-  threads = NULL,
-  memory_limit = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  use_cache = TRUE,
+  reuse = TRUE,
+  resume = TRUE
 )
 ```
 
@@ -39,8 +39,10 @@ summarize_mod_regions(
 
 - input_table:
 
-  Source table containing call-level records (default `"calls"`). Must
-  contain at least: `sample_name`, `chrom`, `start`, `end`, `call_code`.
+  Source table containing call-level records (default `"calls"`). Also
+  accepts position counts with sample_name, chrom, start, num_calls and
+  the selected modification count columns. Overlapping windows are not
+  position inputs.
 
 - output_table:
 
@@ -48,9 +50,9 @@ summarize_mod_regions(
 
 - region_file:
 
-  BED/TSV/CSV path with columns `chrom`, `start`, `end` and optional
-  `region_name`. If missing, `region_name` is synthesized as
-  `"chrom_start_end"`.
+  Database annotation table name or BED/TSV/CSV/Parquet path with
+  columns `chrom`, `start`, `end` and optional `region_name`. If
+  missing, `region_name` is synthesized as `"chrom_start_end"`.
 
 - join:
 
@@ -87,27 +89,26 @@ summarize_mod_regions(
 
 - batch_size:
 
-  Optional integer number of annotation regions to process per batch for
-  each sample. If `NULL`, all regions are processed in one batch.
-
-- temp_dir:
-
-  Directory for DuckDB temporary files (default
-  [`tempdir()`](https://rdrr.io/r/base/tempfile.html)).
-
-- threads:
-
-  Integer DuckDB thread count. If `NULL`, an internal heuristic
-  (typically all-but-one core) is used.
-
-- memory_limit:
-
-  DuckDB memory limit string (e.g. `"16384MB"`). If `NULL`, an internal
-  heuristic (~80% of RAM) is used.
+  Genomic span of annotation-start blocks; NULL uses
+  configure_mod_resources(). Long annotations may span additional bases.
 
 - overwrite:
 
-  If `TRUE` and `output_table` exists, it is dropped before writing.
+  Permit atomic replacement of an existing output after success.
+  Previous data are retained under a versioned name. FALSE rejects
+  replacement.
+
+- use_cache:
+
+  Reuse validated per-position counts for raw inputs, default TRUE.
+
+- reuse:
+
+  Reuse a matching completed region summary after validation.
+
+- resume:
+
+  Resume committed sample/chromosome partitions after interruption.
 
 ## Value
 
@@ -120,27 +121,17 @@ summarize_mod_regions(
 - for each label in `c(unmod_label, parsed(mod_code))`:
   `<label>_counts`, `<label>_frac`.
 
+`last_result` is set to a tibble with columns `sample_name` and `n` (row
+count per sample in the output table).
+
 ## Details
 
-The function:
-
-1.  Reads `region_file` (CSV/TSV/BED) and normalizes columns. If
-    `region_name` is absent, it is synthesized. Basic chromosome-prefix
-    harmonization is performed when DB positions and annotation disagree
-    on presence of a `"chr"` prefix.
-
-2.  Configures DuckDB pragmas (`temp_directory`, `threads`,
-    `memory_limit`).
-
-3.  Builds per-position counts (one row per `sample_name`, `chrom`,
-    `start`) for the requested classes (`<label>_counts`, plus fractions
-    later). Position aggregation is computed chromosome-by-chromosome
-    per sample to reduce peak `GROUP BY` resource usage.
-
-4.  Joins positions to regions using the chosen `join` type and
-    aggregates per region: `num_sites`, `num_calls`, `<label>_counts`,
-    and `<label>_frac` = `<label>_counts / num_calls`. Region processing
-    can be split into annotation-sized batches via `batch_size`.
+Annotations are read in SQL and normalized to half-open intervals. Exact
+duplicate regions are removed. Basic chromosome-prefix harmonization is
+preserved. Each sample and annotation-start block commits independently.
+Position caches are reused across windows and annotations, including
+unchanged samples after cohort additions. Counts are recomputed from
+inside-region positions, never summed from overlapping windows.
 
 ## How modification codes work
 
@@ -150,6 +141,20 @@ spaces and `"+"` (e.g. `"m + h"` → `"mh"`). For each label the table
 includes `<label>_counts` and `<label>_frac`. The unmodified class is
 defined by `unmod_code` (default `"-"`), named using `unmod_label`
 (default `"c"` → `c_counts`, `c_frac`).
+
+## Recovery and reuse
+
+Matching completed summaries are reused after input/output validation.
+Each sample/chromosome partition commits its rows and completion marker
+together. Repeat the same call after interruption to resume. Changed
+input or parameters require a new output name or resume=FALSE. See
+[`get_mod_run_status`](https://wasatch-biolabs-bfx.github.io/ModSeqR/reference/get_mod_run_status.md).
+
+## Coordinates
+
+An anchored position contributes when annotation start \<= position
+start and position start \< annotation end (0-based half-open
+intervals). Position zero is included.
 
 ## See also
 
@@ -168,12 +173,12 @@ summarize_mod_regions(
   region_file = "islands_hg38.bed"
 )
 
-# Novel 'a' code and m+h combination, left join to keep empty regions
+# Novel 'a' code and m+h combination, annotation-preserving right join
 summarize_mod_regions(
-  mod_db      = "my_db.mod.db",
+  mod_db = "my_db.mod.db",
   region_file = "islands_hg38.csv",
-  mod_code    = c("a","m + h"),
-  join        = "left",
+  mod_code = c("a", "m + h"),
+  join = "right",
   min_num_calls = 10
 )
 } # }
