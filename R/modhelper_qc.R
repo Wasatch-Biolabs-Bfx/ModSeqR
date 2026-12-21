@@ -151,7 +151,12 @@
     } else if (scale == "sqrt") {
       p <- p + ggplot2::scale_x_continuous(labels = function(b) format(b^2, big.mark = ",", scientific = FALSE, trim = TRUE))
     }
-    if (count_scale == "log10") p <- p + ggplot2::scale_y_log10()
+    comma <- function(b) ifelse(is.na(b), NA_character_, format(b, big.mark = ",", scientific = FALSE, trim = TRUE))
+    p <- p + if (count_scale == "log10") {
+      ggplot2::scale_y_log10(breaks = function(l) 10^seq(floor(log10(l[1])), ceiling(log10(l[2]))), labels = comma)
+    } else {
+      ggplot2::scale_y_continuous(labels = comma)
+    }
     print(p)
     if (!is.null(save_path)) ggplot2::ggsave(save_path, p, width = 8, height = 6)
     attr(p, "statistics") <- result
