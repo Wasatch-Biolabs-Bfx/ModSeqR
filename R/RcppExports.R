@@ -16,3 +16,4 @@ qc_crossprod_cpp <- function(x, y = NULL) {
 qc_matrix_backend_cpp <- function() {
     .Call(`_ModSeqR_qc_matrix_backend_cpp`)
 }
+

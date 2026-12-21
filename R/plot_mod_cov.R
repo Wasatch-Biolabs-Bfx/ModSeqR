@@ -17,6 +17,13 @@
 #'   validates the measured column with a content scan before reuse. Supplying a
 #'   version skips that scan; the caller must change it whenever input values change.
 #' @param call_type Deprecated. Use \code{input_table} instead.
+#' @param scale Scale on which coverage is binned and drawn: \code{"log10"} (default;
+#'   most positions have a few reads and a few have thousands, so this shows both),
+#'   \code{"linear"}, or \code{"sqrt"} (spreads out the low end less aggressively than
+#'   log10). The axis is labeled in reads whatever the scale. Positions with zero
+#'   coverage cannot be shown on the log10 scale and are reported in a message.
+#' @param count_scale Scale of the observation-count axis: \code{"linear"} (default) or
+#'   \code{"log10"}, which makes the sparsely populated high-coverage tail visible.
 #'
 #' @section Bounded distributions:
 #' Counts, moments and histogram bins are aggregated in DuckDB. Quantiles are
@@ -44,10 +51,14 @@
 #'
 #' @export
 
-plot_mod_cov <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL, cache = TRUE, cache_version = NULL) {
+plot_mod_cov <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL, cache = TRUE, cache_version = NULL,
+                         scale = c("log10", "linear", "sqrt"), count_scale = c("linear", "log10")) {
+  scale <- match.arg(scale)
+  count_scale <- match.arg(count_scale)
   if (!is.null(call_type)) input_table <- call_type
   mod_db <- .modhelper_connectDB(mod_db)
   fields <- DBI::dbListFields(.get_con(mod_db), input_table)
   value <- if ("num_calls" %in% fields) "num_calls" else "mean_num_calls"
-  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Call coverage", cache = cache, cache_version = cache_version)
+  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Call coverage", cache = cache, cache_version = cache_version,
+    scale = scale, count_scale = count_scale)
 }

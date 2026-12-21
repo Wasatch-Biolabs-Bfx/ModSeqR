@@ -10,7 +10,7 @@ run_mod_dplyr(
   expr,
   mode = c("collect", "compute", "lazy"),
   output_table = NULL,
-  max_rows = 1e+05,
+  max_rows = NULL,
   memory_mb = NULL,
   allow_large = FALSE,
   dependencies = table_name,
@@ -33,7 +33,9 @@ a data frame in R. If `"compute"`, the result is stored as a new table in the da
 \item{output_table}{Required if `mode = "compute"`. Name of the output table to create or overwrite
 with the result of `expr(tbl_ref)`.}
 
-\item{max_rows}{Maximum rows collected; default 100000, NULL removes the row limit.}
+\item{max_rows}{Maximum rows collected. Default NULL returns every row; collection
+still stops with an error if the result exceeds the R buffer allowance
+(\code{memory_mb}), so a large result is never silently truncated.}
 
 \item{memory_mb}{R collection buffer allowance in MB.}
 
