@@ -1,10 +1,18 @@
+.bb_lrt <- function(x_case, n_case, x_ctrl, n_ctrl) {
+  out <- bb_batch_cpp(as.numeric(c(x_case, x_ctrl)), as.numeric(c(n_case, n_ctrl)),
+    c(rep.int(0L, length(x_case)), rep.int(1L, length(x_ctrl))),
+    as.integer(c(0, length(x_case) + length(x_ctrl))))
+  as.list(out[1, ])
+}
+
 #' Beta-Binomial Differential Modification Test
 #'
 #' Internal function called by \code{calc_mod_diff()} when \code{calc_type = "beta_bin"}.
 #' Implements a beta-binomial model that accounts for biological variability
-#' (overdispersion) across replicates, making it appropriate for small-sample
-#' designs (2-4 replicates per group) where the Wilcoxon test lacks power and
-#' the pooled Fisher test ignores replicate variability.
+#' (overdispersion) across replicates. Both groups share a dispersion parameter.
+#' The asymptotic likelihood-ratio test does not guarantee calibration with few
+#' replicates, unequal group dispersions, or coverage related to modification.
+#' Inspect fit status and validate the model for the experimental design.
 #'
 #' @section Model:
 #' At each genomic locus, each sample's modified-read count is modelled as:
@@ -30,6 +38,7 @@
 #'   \code{end}, \code{region_name}), \code{num_calls}, \code{mod_counts},
 #'   and \code{exp_group} (\code{"case"} or \code{"control"}).
 #'
+#' @param group_vars Columns identifying one locus.
 #' @return A data.frame with one row per locus containing:
 #'   \describe{
 #'     \item{grouping columns}{e.g. chrom, start, end, region_name}
@@ -37,10 +46,12 @@
 #'     \item{num_calls_case / num_calls_control}{total reads per group}
 #'     \item{mod_counts_case / mod_counts_control}{total modified reads per group}
 #'     \item{mod_frac_case / mod_frac_control}{mean per-sample mod fraction}
-#'     \item{meth_diff}{mod_frac_case - mod_frac_control}
+#'     \item{meth_diff}{difference between fitted case and control means}
 #'     \item{overdispersion}{estimated phi}
 #'     \item{p_val}{likelihood-ratio test p-value}
 #'   }
+#'   Additional columns report lrt_stat, fit_status, null_convergence and alt_convergence.
+#'   Failed fits have missing p-values. Constant loci have p=1 and undefined dispersion.
 #'
 #' @details
 #' The beta-binomial log-likelihood for a single observation is:
@@ -54,233 +65,29 @@
 #' Optimisation uses \code{stats::optim(method = "L-BFGS-B")} with logit/log
 #' transforms for numerical stability.
 #'
-#' No additional package dependencies are required beyond base R.
+#' A compiled C++ batch routine uses R math functions and R's L-BFGS-B optimizer.
+#' Analytical gradients and cached likelihood constants avoid repeated R callbacks.
 #'
 #' @keywords internal
 
 
-# ===========================================================================
-# Beta-binomial log-likelihood (vectorised over observations)
-# ===========================================================================
-# Parameters:
-#   x   - vector of modified counts
-#   n   - vector of total counts
-#   mu  - mean modification fraction (scalar, 0 < mu < 1)
-#   phi - overdispersion            (scalar, 0 < phi < 1)
-#
-# Uses the lbeta() formulation for speed and numerical stability:
-#   log P(x | n, mu, phi) = lchoose(n, x)
-#                         + lbeta(x + alpha, n - x + beta)
-#                         - lbeta(alpha, beta)
-# where alpha = mu * (1 - phi) / phi,  beta = (1 - mu) * (1 - phi) / phi
-
-.bb_loglik <- function(x, n, mu, phi)
-{
-  # Guard against boundary values
-  mu  <- pmax(pmin(mu, 1 - 1e-12), 1e-12)
-  phi <- pmax(pmin(phi, 1 - 1e-6), 1e-6)
-
-  alpha <- mu * (1 - phi) / phi
-  beta  <- (1 - mu) * (1 - phi) / phi
-
-  ll <- lchoose(n, x) +
-    lbeta(x + alpha, n - x + beta) -
-    lbeta(alpha, beta)
-
-  sum(ll)
-}
-
-
-# ===========================================================================
-# Fit the NULL model: one shared mu, one shared phi across all samples
-# ===========================================================================
-.bb_fit_null <- function(x, n)
-{
-  # Starting values from method of moments
-  p_hat <- sum(x) / sum(n)
-  p_hat <- pmax(pmin(p_hat, 0.999), 0.001)
-
-  # Starting phi from variance of per-sample fractions
-  fracs <- x / pmax(n, 1)
-  if (length(fracs) > 1 && stats::var(fracs) > 0) {
-    v <- stats::var(fracs)
-    p_bar <- mean(fracs)
-    n_bar <- mean(n)
-    # Method of moments phi estimate
-    phi_start <- max((v - p_bar * (1 - p_bar) / n_bar) /
-                       (p_bar * (1 - p_bar) * (1 - 1/n_bar)), 0.01)
-    phi_start <- min(phi_start, 0.99)
-  } else {
-    phi_start <- 0.01
-  }
-
-  # Optimise on logit(mu) and log(phi/(1-phi)) for unconstrained space
-  start <- c(stats::qlogis(p_hat), stats::qlogis(phi_start))
-
-  neg_ll <- function(par) {
-    mu  <- stats::plogis(par[1])
-    phi <- stats::plogis(par[2])
-    -.bb_loglik(x, n, mu, phi)
-  }
-
-  fit <- tryCatch(
-    stats::optim(start, neg_ll, method = "L-BFGS-B"),
-    error = function(e) list(par = start, value = neg_ll(start),
-                             convergence = 1)
-  )
-
-  list(
-    mu    = stats::plogis(fit$par[1]),
-    phi   = stats::plogis(fit$par[2]),
-    loglik = -fit$value,
-    convergence = fit$convergence
-  )
-}
-
-
-# ===========================================================================
-# Fit the ALTERNATIVE model: separate mu per group, shared phi
-# ===========================================================================
-.bb_fit_alt <- function(x_case, n_case, x_ctrl, n_ctrl)
-{
-  # Starting values per group
-  mu_case_start <- sum(x_case) / max(sum(n_case), 1)
-  mu_ctrl_start <- sum(x_ctrl) / max(sum(n_ctrl), 1)
-  mu_case_start <- pmax(pmin(mu_case_start, 0.999), 0.001)
-  mu_ctrl_start <- pmax(pmin(mu_ctrl_start, 0.999), 0.001)
-
-  # Shared phi from pooled variance
-  fracs <- c(x_case / pmax(n_case, 1), x_ctrl / pmax(n_ctrl, 1))
-  if (length(fracs) > 1 && stats::var(fracs) > 0) {
-    v <- stats::var(fracs)
-    p_bar <- mean(fracs)
-    n_bar <- mean(c(n_case, n_ctrl))
-    phi_start <- max((v - p_bar * (1 - p_bar) / n_bar) /
-                       (p_bar * (1 - p_bar) * (1 - 1/n_bar)), 0.01)
-    phi_start <- min(phi_start, 0.99)
-  } else {
-    phi_start <- 0.01
-  }
-
-  start <- c(stats::qlogis(mu_case_start),
-             stats::qlogis(mu_ctrl_start),
-             stats::qlogis(phi_start))
-
-  neg_ll <- function(par) {
-    mu_c <- stats::plogis(par[1])
-    mu_t <- stats::plogis(par[2])
-    phi  <- stats::plogis(par[3])
-    -(.bb_loglik(x_case, n_case, mu_c, phi) +
-        .bb_loglik(x_ctrl, n_ctrl, mu_t, phi))
-  }
-
-  fit <- tryCatch(
-    stats::optim(start, neg_ll, method = "L-BFGS-B"),
-    error = function(e) list(par = start, value = neg_ll(start),
-                             convergence = 1)
-  )
-
-  list(
-    mu_case = stats::plogis(fit$par[1]),
-    mu_ctrl = stats::plogis(fit$par[2]),
-    phi     = stats::plogis(fit$par[3]),
-    loglik  = -fit$value,
-    convergence = fit$convergence
-  )
-}
-
-
-# ===========================================================================
-# Likelihood-ratio test for one locus
-# ===========================================================================
-.bb_lrt <- function(x_case, n_case, x_ctrl, n_ctrl)
-{
-  # If all counts are zero on either side, can't test
-  if (sum(n_case) == 0 || sum(n_ctrl) == 0) {
-    return(list(p_val = NA_real_, mu_case = NA_real_, mu_ctrl = NA_real_,
-                phi = NA_real_))
-  }
-
-  # Null: shared mu across both groups
-  null_fit <- .bb_fit_null(c(x_case, x_ctrl), c(n_case, n_ctrl))
-
-  # Alt: separate mu per group
-  alt_fit  <- .bb_fit_alt(x_case, n_case, x_ctrl, n_ctrl)
-
-  # LRT statistic: -2 * (loglik_null - loglik_alt)
-  lrt_stat <- -2 * (null_fit$loglik - alt_fit$loglik)
-  lrt_stat <- max(lrt_stat, 0)  # numerical floor
-
-  # 1 df (one extra parameter: mu_case vs mu_ctrl)
-  p_val <- stats::pchisq(lrt_stat, df = 1, lower.tail = FALSE)
-
-  list(
-    p_val   = p_val,
-    mu_case = alt_fit$mu_case,
-    mu_ctrl = alt_fit$mu_ctrl,
-    phi     = alt_fit$phi
-  )
-}
-
-
-# ===========================================================================
-# Main entry point: .calc_diff_betabin()
-#
-# Matches the signature pattern of .calc_diff_wilcox / .calc_diff_fisher
-# so it integrates directly into calc_mod_diff()'s switch() statement.
-# ===========================================================================
-.calc_diff_betabin <- function(in_dat)
-{
-  # Collect from DuckDB into local memory
-  dat <- dplyr::collect(in_dat)
-
-  # Identify grouping columns (everything except sample-level fields)
-  group_vars <- setdiff(
-    colnames(dat),
-    c("sample_name", "exp_group", "num_calls", "mod_counts",
-      "num_sites", "cov_per_site")
-  )
-
-  # Split by locus and run the LRT at each one
-  result <- dat |>
-    dplyr::group_by(dplyr::across(dplyr::all_of(group_vars))) |>
-    dplyr::summarise(
-      num_samples_case    = sum(exp_group == "case"),
-      num_samples_control = sum(exp_group == "control"),
-
-      num_calls_case     = sum(num_calls[exp_group == "case"],    na.rm = TRUE),
-      num_calls_control  = sum(num_calls[exp_group == "control"], na.rm = TRUE),
-
-      mod_counts_case    = sum(mod_counts[exp_group == "case"],    na.rm = TRUE),
-      mod_counts_control = sum(mod_counts[exp_group == "control"], na.rm = TRUE),
-
-      mod_frac_case = mean(
-        mod_counts[exp_group == "case"] / pmax(num_calls[exp_group == "case"], 1),
-        na.rm = TRUE
-      ),
-      mod_frac_control = mean(
-        mod_counts[exp_group == "control"] / pmax(num_calls[exp_group == "control"], 1),
-        na.rm = TRUE
-      ),
-
-      # Run beta-binomial LRT
-      {
-        x_case <- mod_counts[exp_group == "case"]
-        n_case <- num_calls[exp_group == "case"]
-        x_ctrl <- mod_counts[exp_group == "control"]
-        n_ctrl <- num_calls[exp_group == "control"]
-
-        res <- .bb_lrt(x_case, n_case, x_ctrl, n_ctrl)
-
-        data.frame(
-          meth_diff      = res$mu_case - res$mu_ctrl,
-          overdispersion = res$phi,
-          p_val          = res$p_val
-        )
-      },
-
-      .groups = "drop"
-    )
-
-  result
+# The scheduler supplies a bounded complete-locus batch. Sort once, then cross
+# the R/C++ boundary once with contiguous numeric observations and locus offsets.
+.calc_diff_betabin <- function(in_dat, group_vars) {
+  con <- dbplyr::remote_con(in_dat)
+  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  src <- as.character(dbplyr::sql_render(in_dat))
+  gv <- paste(qi(group_vars), collapse = ",")
+  # Transfer each locus key once, and only four numeric columns per observation.
+  # DuckDB does the ordering; no R arrange/group_rows/unlist copies are needed.
+  keys <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT ", gv, " FROM (", src, ") s ORDER BY ", gv))
+  dat <- DBI::dbGetQuery(con, paste0("SELECT DENSE_RANK() OVER (ORDER BY ", gv,
+    ") AS locus_id,CASE exp_group WHEN 'case' THEN 0 WHEN 'control' THEN 1 END AS group_id,",
+    "num_calls::DOUBLE AS n,mod_counts::DOUBLE AS x FROM (", src, ") s ORDER BY ",
+    gv, ",exp_group,sample_name"))
+  if (!nrow(dat)) return(data.frame())
+  sizes <- tabulate(as.integer(dat$locus_id), nbins = nrow(keys))
+  result <- bb_batch_cpp(dat$x, dat$n, dat$group_id,
+    as.integer(c(0, cumsum(sizes))))
+  dplyr::bind_cols(keys, result)
 }

@@ -6,39 +6,62 @@
 \usage{
 plot_mod_cov(
   mod_db,
-  call_type = "positions",
+  input_table = "positions",
   plot = TRUE,
   save_path = NULL,
-  max_rows = NULL
+  max_rows = NULL,
+  call_type = NULL,
+  cache = TRUE,
+  cache_version = NULL
 )
 }
 \arguments{
 \item{mod_db}{A data base either linking to the file name or of class mod_db.}
 
-\item{call_type}{Either positions or regions data to analyze coverage on.}
+\item{input_table}{A string specifying the table name to analyze coverage on.
+Default is \code{"positions"}.}
 
 \item{plot}{Logical, if \code{TRUE}, the function will generate a histogram of
-the coverage data. Default is \code{FALSE}.}
+the coverage data. Default is \code{TRUE}.}
 
 \item{save_path}{Pathway to save the plot to. Usually .pdf or .png.}
 
 \item{max_rows}{The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.}
+
+\item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{cache}{Persist and reuse full-data distribution summaries, default TRUE.
+Random max_rows samples are never cached. FALSE recomputes without caching.}
+
+\item{cache_version}{Optional immutable input version string. NULL (default)
+validates the measured column with a content scan before reuse. Supplying a
+version skips that scan; the caller must change it whenever input values change.}
 }
 \value{
-If \code{plot} is \code{FALSE}, the function prints summary statistics
-and percentiles of the coverage data. If \code{plot} is \code{TRUE}, it prints a
-histogram of the log-transformed coverage data.
+Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints
+  summary statistics when \code{plot = FALSE}, or a histogram when \code{plot = TRUE}.
+  \code{last_result} is set to the \code{ggplot} object when \code{plot = TRUE}.
 }
 \description{
 This function calculates and optionally plots statistics for coverage data from
 methylation sequencing experiments. It can handle both positional and regional
 methylation data.
 }
+\section{Bounded distributions}{
+
+Counts, moments and histogram bins are aggregated in DuckDB. Quantiles are
+approximate. With plot=FALSE, last_result contains summary, quantiles and bins;
+with plot=TRUE, these are attached to the plot as its statistics attribute.
+}
+
 \examples{
- # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
- 
- # Get coverage statistics for the 'positions' call type without plotting
- plot_mod_cov(mod_db = mod_db, call_type = "positions")
+\dontrun{
+# Requires an existing database with a positions table.
+mod_db <- connect_mod_db("my_data.mod.db")
+
+# Get coverage statistics for the 'positions' input table without plotting
+plot_mod_cov(mod_db = mod_db, input_table = "positions", plot = FALSE)
+disconnect_mod_db(mod_db)
+}
 
 }

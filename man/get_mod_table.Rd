@@ -4,30 +4,50 @@
 \alias{get_mod_table}
 \title{Collect Table from DuckDB Database as Tibble}
 \usage{
-get_mod_table(mod_db, table_name, max_rows = NULL)
+get_mod_table(
+  mod_db,
+  table_name,
+  max_rows = 1e+05,
+  columns = NULL,
+  filter = NULL,
+  mode = c("collect", "lazy"),
+  memory_mb = NULL,
+  allow_large = FALSE
+)
 }
 \arguments{
 \item{mod_db}{A list containing the database file path. This should be a valid "mod_db" class object.}
 
 \item{table_name}{A string representing the name of the table to collect from the database.}
 
-\item{max_rows}{The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.}
+\item{max_rows}{Maximum returned rows, default 100000. NULL removes the row limit; the memory guard still applies.}
+
+\item{columns}{Optional column projection.}
+
+\item{filter}{Optional function transforming the lazy source before projection.}
+
+\item{mode}{collect (default) or lazy.}
+
+\item{memory_mb}{R buffer allowance in MB; defaults to the shared resource configuration.}
+
+\item{allow_large}{Explicitly bypass the estimated collection-memory guard.}
 }
 \value{
-A tibble containing the collected data from the specified database table. If the table retrieval fails, an empty tibble is returned.
+A tibble in collect mode or a lazy database table in lazy mode. Missing
+tables and oversized collections raise an error.
 }
 \description{
 This function connects to a DuckDB database and collects a specified table as a tibble.
 }
 \details{
-The function establishes a connection to the DuckDB database using \code{.helper_connectDB}.
-It retrieves the specified table as a tibble. If an error occurs during table retrieval, 
-a message with the error is displayed. The database connection is closed after retrieving 
-the data, regardless of success or failure.
+Collection estimates scalar/string buffer size in SQL before transfer. A row cap
+returns the first available rows and prints a message when truncated; it is not
+a random sample. Lazy mode does not collect. Use iterate_mod_table() for full scans.
 }
 \examples{
-# Assuming mod_db is a valid database object and "positions" is a table in the database
-mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
-positions = get_mod_table(mod_db, "positions")
+\dontrun{
+mod_db <- "my_data.mod.db"
+positions <- get_mod_table(mod_db, "positions")
+}
 
 }

@@ -1,0 +1,23 @@
+job,stage,samples,scope,seconds,status,engine_limit,r_allowance_mb,block_bp,database_threads,statistical_workers,scratch_quota,rss_measurement,peak_rss_gib,peak_observed_spill_mib,minimum_free_disk_gib,logical_sample_window_rows,input_loci,tested_loci,max_count_fraction_error,max_bh_error
+pilot400,log_reg,400,chr22,18.854,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,2.104034423828125,0.0,108.45673370361328,57251175,150269,146089,5.6621374255883e-15,2.22044604925031e-16
+pilot400,beta_bin,400,chr22,206.661,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,2.3537750244140625,0.0,108.36256408691406,57251175,150269,146089,3.5527136788005e-15,2.22044604925031e-16
+pilot400,windows,400,chr22,371.028,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,1.216156005859375,0.0,106.53530883789062,57251175,150269,,,
+pilot400,qc,400,chr22,109.008,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,1.89947509765625,0.0,106.11190414428711,57251175,150269,,,
+low400,quota,400,chr22,3.347,expected_spill_quota_failure,512MB,64,1e+07,2,1,8MB,sampled approximately every 2 seconds,0.47265625,0.0,106.08350372314453,57251175,150269,,,
+low400,resume,400,chr22,20.749,complete,512MB,64,1e+07,2,1,8GB,sampled approximately every 2 seconds,0.8099517822265625,718.84375,105.14329528808594,57251175,150269,,,
+parallel400,beta_bin,400,parallel_slice,10.973,complete,4GB,128,1e+06,2,4,12GB,sampled approximately every 2 seconds,3.2327423095703125,0.0,105.64549255371094,,,,,
+pilot400_native,qc,400,chr22,15.938,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,1.8412017822265625,0.0,105.22420120239258,57251175,150269,,,
+low400_native,quota,400,chr22,4.044,expected_spill_quota_failure,512MB,64,1e+07,2,1,8MB,sampled approximately every 2 seconds,0.3551177978515625,0.0,102.88715362548828,57251175,150269,,,
+low400_native,resume,400,chr22,25.08,complete,512MB,64,1e+07,2,1,8GB,sampled approximately every 2 seconds,0.804840087890625,693.90625,101.6016731262207,57251175,150269,146089,,
+parallel400_native,beta_bin,400,parallel_slice,21.272,complete,4GB,128,1e+06,2,4,12GB,sampled approximately every 2 seconds,2.0814208984375,0.0,70.46805572509766,6276690,15773,15742,2.99760216648792e-15,2.22044604925031e-16
+serial400_native,beta_bin,400,parallel_slice,43.981,complete,4GB,128,1e+06,2,1,12GB,sampled approximately every 2 seconds,0.8449859619140625,0.0,69.18126678466797,,,,,
+pilot400_v3,qc,400,chr22,21.86,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,1.8694915771484375,0.0,101.07347106933594,57251175,150269,,,
+qc400_64,qc,400,chr22,23.17,complete,4GB,64,1e+07,2,1,12GB,sampled approximately every 2 seconds,1.5861053466796875,0.0,100.34342575073242,57251175,150269,,,
+qc400_1024,qc,400,chr22,19.651,complete,4GB,1024,1e+07,2,1,12GB,sampled approximately every 2 seconds,2.5198516845703125,0.0,100.09120178222656,57251175,150269,,,
+genome400_native,log_reg,400,genome,1612.479,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,3.5771942138671875,0.0,67.83362579345703,4547572565,11756234,11633770,6.21724893790088e-15,2.22044604925031e-16
+low400_methods,qc,400,chr22,47.751,complete,512MB,64,1e+07,1,1,8GB,sampled approximately every 2 seconds,0.787445068359375,62.17189025878906,95.14907455444336,57251175,150269,,,
+genome200_native,log_reg,200,genome,1092.311,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,2.1315460205078125,0.0,72.88228607177734,2273950227,11756234,11633770,2.99760216648792e-15,2.22044604925031e-16
+low400_methods,beta_bin,400,chr22,374.903,complete,512MB,64,1e+07,1,1,8GB,sampled approximately every 2 seconds,0.8622283935546875,775.125,72.85325241088867,57251175,150269,146089,3.5527136788005e-15,2.22044604925031e-16
+genome400_native,qc,400,genome,1885.254,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,3.513153076171875,0.0,72.88228607177734,4547572565,11756234,,,
+genome200_native,qc,200,genome,969.327,complete,4GB,256,1e+07,2,1,12GB,sampled approximately every 2 seconds,3.5307159423828125,0.0,64.79181671142578,2273950227,11756234,,,
+dense400_validated,windows,400,dense generated 100kb,68.895,complete,256MB,64,100000,1,1,4GB,operating-system maximum,0.547882080078125,,,4e+06,,,,

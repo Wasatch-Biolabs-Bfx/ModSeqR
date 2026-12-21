@@ -1,0 +1,68 @@
+"file","test","nb","failed","skipped","error","warning","passed","real"
+"test-calc_mod_diff_v13.R","in-DB welch_t / prop_z / quasi_bin produce valid p-values and columns",12,0,FALSE,FALSE,0,12,1.524
+"test-calc_mod_diff_v13.R","quasi_bin reports overdispersion >= 1",2,0,FALSE,FALSE,0,2,0.421
+"test-calc_mod_diff_v13.R","prop_z matches R chisq.test on pooled counts",1,0,FALSE,FALSE,0,1,0.524
+"test-calc_mod_diff_v13.R","parallel path == serial for beta_bin and fast_fisher",6,0,FALSE,FALSE,0,6,4.463
+"test-calc_mod_diff.R","calc_mod_diff fast_fisher produces correct table structure and directions",9,0,FALSE,FALSE,0,9,0.267999999999999
+"test-calc_mod_diff.R","calc_mod_diff r_fisher p-value ranks agree with fast_fisher",1,0,FALSE,FALSE,0,1,0.437000000000001
+"test-calc_mod_diff.R","calc_mod_diff wilcox runs fully in SQL and produces correct output",4,0,FALSE,FALSE,0,4,0.26
+"test-calc_mod_diff.R","wilcox SQL p-values match R normal approximation (exact=FALSE, correct=TRUE)",2,0,FALSE,FALSE,0,2,0.065999999999999
+"test-calc_mod_diff.R","calc_mod_diff beta_bin produces valid p-values and correct directions",3,0,FALSE,FALSE,0,3,0.257000000000001
+"test-calc_mod_diff.R","beta_bin (single slice) prunes unneeded columns and returns one row per locus",3,0,FALSE,FALSE,0,3,0.0549999999999997
+"test-calc_mod_diff.R","fast_fisher streams per chromosome and matches a direct Fisher computation",3,0,FALSE,FALSE,0,3,0.324
+"test-calc_mod_diff.R","calc_mod_diff log_reg produces valid output",4,0,FALSE,FALSE,0,4,0.234999999999999
+"test-calc_mod_diff.R","calc_mod_diff renames mod_ columns to the requested mod_type prefix",2,0,FALSE,FALSE,0,2,0.226000000000001
+"test-calc_mod_diff.R","calc_mod_diff errors clearly for missing table or unknown sample names",3,0,FALSE,FALSE,0,3,0.148
+"test-calc_mod_diff.R","BH adjustment handles all-equal p-values without error",2,0,FALSE,FALSE,0,2,0.235999999999999
+"test-collapse_mod_windows.R","collapse_mod_windows merges adjacent significant windows",5,0,FALSE,FALSE,0,5,0.0570000000000004
+"test-collapse_mod_windows.R","collapse_mod_windows separates windows of opposite meth_diff direction",1,0,FALSE,FALSE,0,1,0.0570000000000004
+"test-collapse_mod_windows.R","collapse_mod_windows respects min_diff filter",2,0,FALSE,FALSE,0,2,0.0540000000000003
+"test-collapse_mod_windows.R","collapse_mod_windows errors when input table is missing",1,0,FALSE,FALSE,0,1,0.0259999999999998
+"test-collapse_mod_windows.R","collapse_mod_windows sets current_table and last_result",2,0,FALSE,FALSE,0,2,0.0440000000000005
+"test-compiled-statistics.R","direct binomial LRT matches GLMs and retains boundary behavior",44,0,FALSE,FALSE,0,44,0.106
+"test-compiled-statistics.R","compiled beta-binomial likelihood and analytical derivatives match independent R calculations",8,0,FALSE,FALSE,0,8,0.027000000000001
+"test-compiled-statistics.R","compiled beta-binomial fits agree with the R reference on varied replicated loci",120,0,FALSE,FALSE,0,120,0.307
+"test-compiled-statistics.R","native batches mark invalid, missing, constant and unconverged loci",14,0,FALSE,FALSE,0,14,0.0250000000000004
+"test-compiled-statistics.R","logistic SQL aggregation collects only per-locus summaries",2,0,FALSE,FALSE,0,2,0.0489999999999995
+"test-compiled-statistics.R","a nearly null fit agrees with a tightly converged independent optimizer",1,0,FALSE,FALSE,0,1,0.0359999999999996
+"test-connect_mod_db.R","connect_mod_db() returns a mod_db with an open connection",4,0,FALSE,FALSE,0,4,0.0800000000000001
+"test-connect_mod_db.R","connect_mod_db() appends .mod.db when suffix is missing",1,0,FALSE,FALSE,0,1,0.0939999999999994
+"test-connect_mod_db.R","connect_mod_db() errors when the file does not exist",1,0,FALSE,FALSE,0,1,0.00400000000000134
+"test-connect_mod_db.R","connect_mod_db() errors on duplicate live connection",1,0,FALSE,FALSE,0,1,0.0809999999999995
+"test-connect_mod_db.R","connect_mod_db() succeeds after disconnect_mod_db()",1,0,FALSE,FALSE,0,1,0.129
+"test-connect_mod_db.R","disconnect_mod_db() closes the connection and clears the registry",3,0,FALSE,FALSE,0,3,0.0689999999999991
+"test-connect_mod_db.R","disconnect_mod_db() is a no-op on an already-closed connection",1,0,FALSE,FALSE,0,1,0.0619999999999994
+"test-connect_mod_db.R",".modhelper_connectDB() opens lazily on a disconnected skeleton",2,0,FALSE,FALSE,0,2,0.0779999999999994
+"test-connect_mod_db.R",".modhelper_connectDB() reuses an existing live connection",1,0,FALSE,FALSE,0,1,0.0690000000000008
+"test-connect_mod_db.R",".modhelper_connectDB() errors when given a bare string",1,0,FALSE,FALSE,0,1,0.00300000000000011
+"test-connect_mod_db.R","make_mod_db() returns a disconnected mod_db with correct slots",6,0,FALSE,FALSE,0,6,0.134
+"test-connect_mod_db.R","a 3-step pipe opens exactly one connection (registry stays size 1)",1,0,FALSE,FALSE,0,1,0.108000000000001
+"test-filter_mod_table.R","filter_mod_table keeps only rows matching the filter expression",2,0,FALSE,FALSE,0,2,0.0490000000000013
+"test-filter_mod_table.R","filter_mod_table can overwrite the input table in-place",2,0,FALSE,FALSE,0,2,0.0619999999999994
+"test-filter_mod_table.R","filter_mod_table errors when output_table is missing",1,0,FALSE,FALSE,0,1,0.0169999999999995
+"test-filter_mod_table.R","filter_mod_table sets last_result to row counts per sample when sample_name present",4,0,FALSE,FALSE,0,4,0.0609999999999999
+"test-scalability-foundation.R","window counts match half-open references for arbitrary grids and batches",15,0,FALSE,FALSE,0,15,2.988
+"test-scalability-foundation.R","window restart survives reconnect, keeps previous output and skips completed batches",8,0,FALSE,FALSE,0,8,0.507999999999999
+"test-scalability-foundation.R","an interrupted batch rolls back its data and input changes prevent resume",3,0,FALSE,FALSE,0,3,0.288
+"test-scalability-foundation.R","sparse gaps are skipped and position-count input agrees with raw calls",3,0,FALSE,FALSE,0,3,0.327999999999999
+"test-scalability-foundation.R","statistical batches retain complete loci and SQL tests do not collect results",17,0,FALSE,FALSE,0,17,4.551
+"test-scalability-foundation.R","logistic LRT agrees with R on valid replicated observations",1,0,FALSE,FALSE,0,1,0.00300000000000011
+"test-scalability-foundation.R","connection registry permits GC and old finalizers cannot remove a new owner",3,0,FALSE,FALSE,0,3,0.422999999999998
+"test-scalability-foundation.R","resource parsing and absent CPU information have safe defaults",4,0,FALSE,FALSE,0,4,0.0299999999999976
+"test-scalability-foundation.R","CH3 import maps full paths once and supports files without read positions",5,0,FALSE,FALSE,0,5,0.300000000000001
+"test-scalability-foundation.R","analysis wrapper honors custom input/output names without mandatory full export",3,0,FALSE,FALSE,0,3,0.395
+"test-scalability-foundation.R","a failed differential replacement preserves prior output and custom temp names",4,0,FALSE,FALSE,0,4,0.367999999999999
+"test-storage-recovery-qc.R","external CH3 views survive reconnect and match materialized imports",5,0,FALSE,FALSE,0,5,0.413
+"test-storage-recovery-qc.R","source relocation preserves checksums and changed files invalidate managed results",7,0,FALSE,FALSE,0,7,0.420999999999999
+"test-storage-recovery-qc.R","windows and annotations reuse the same position cache",3,0,FALSE,FALSE,0,3,0.547999999999998
+"test-storage-recovery-qc.R","position and differential checkpoints survive interrupted publication and reconnect",10,0,FALSE,FALSE,0,10,0.947000000000003
+"test-storage-recovery-qc.R","shared QC loci preserve sample alignment and bound collected observations",8,0,FALSE,FALSE,0,8,0.260999999999999
+"test-storage-recovery-qc.R","position and region partitions resume without duplicate rows",8,0,FALSE,FALSE,0,8,0.524999999999999
+"test-storage-recovery-qc.R","resume refuses changed statistical input and source renaming marks descendants",5,0,FALSE,FALSE,0,5,0.718
+"test-storage-recovery-qc.R","QC preserves missingness and CH3 coverage summaries stay aggregated",9,0,FALSE,FALSE,0,9,0.363
+"test-storage-recovery-qc.R","external creation preserves existing analyses",2,0,FALSE,FALSE,0,2,0.235999999999997
+"test-storage-recovery-qc.R","durable worker databases resume individual locus batches",3,0,FALSE,FALSE,0,3,0.292000000000002
+"test-storage-recovery-qc.R","result writes and completion markers roll back together",4,0,FALSE,FALSE,0,4,0.643999999999998
+"test-storage-recovery-qc.R","completed windows reuse validated output and interrupted replacements take precedence",7,0,FALSE,FALSE,0,7,0.632000000000001
+"test-storage-recovery-qc.R","region annotation headers and three-column BED preserve half-open membership",2,0,FALSE,FALSE,0,2,0.364000000000001
+"test-storage-recovery-qc.R","copied databases own separate recovery directories",4,0,FALSE,FALSE,0,4,0.602

@@ -30,7 +30,8 @@
 #'   samples are copied through unchanged.
 #'
 #' @return Invisibly returns the updated \code{mod_db} object, with
-#'   \code{current_table} set to \code{output_table}.
+#'   \code{current_table} set to \code{output_table}. \code{last_result} is set to a tibble
+#'   with columns \code{sample_name} and \code{n} (row count per sample).
 #'
 #' @examples
 #' \dontrun{
@@ -38,12 +39,16 @@
 #' trim_mod_reads(mod_db, by_frac = 0.1, trim_end = TRUE, output_table = "calls_trimmed")
 #'
 #' # Trim last 10% of reads only for Alzheimers2, keep all other samples intact
-#' trim_mod_reads(mod_db, by_frac = 0.1, trim_end = TRUE,
-#'                samples = "Alzheimers2", output_table = "calls_trimmed_A2")
+#' trim_mod_reads(mod_db,
+#'   by_frac = 0.1, trim_end = TRUE,
+#'   samples = "Alzheimers2", output_table = "calls_trimmed_A2"
+#' )
 #'
 #' # Trim both ends (5% each) for a subset of samples
-#' trim_mod_reads(mod_db, by_frac = 0.05, trim_start = TRUE, trim_end = TRUE,
-#'                samples = c("Control1", "Control2"), output_table = "calls_trimmed_controls")
+#' trim_mod_reads(mod_db,
+#'   by_frac = 0.05, trim_start = TRUE, trim_end = TRUE,
+#'   samples = c("Control1", "Control2"), output_table = "calls_trimmed_controls"
+#' )
 #' }
 #'
 #' @importFrom DBI dbExecute dbListFields dbQuoteIdentifier dbQuoteString
@@ -52,13 +57,12 @@
 trim_mod_reads <- function(mod_db,
                            by_frac = 0.1,
                            trim_start = FALSE,
-                           trim_end   = TRUE,
-                           input_table  = "calls",
+                           trim_end = TRUE,
+                           input_table = "calls",
                            output_table = "calls_trimmed",
                            samples = NULL) {
-  
   start_time <- Sys.time()
-  
+
   # ---- sanity checks ----
   if (!is.numeric(by_frac) || length(by_frac) != 1 || is.na(by_frac)) {
     stop("by_frac must be a single numeric value.")
@@ -67,33 +71,32 @@ trim_mod_reads <- function(mod_db,
     stop("by_frac must be between 0 and 1 (e.g. 0.1 for trimming last 10%).")
   }
   if (!is.logical(trim_start) || length(trim_start) != 1 ||
-      !is.logical(trim_end)   || length(trim_end)   != 1) {
+    !is.logical(trim_end) || length(trim_end) != 1) {
     stop("trim_start and trim_end must be single TRUE/FALSE values.")
   }
   if (!trim_start && !trim_end) {
     stop("Both trim_start and trim_end are set to FALSE — nothing to trim.")
   }
-  
+
   mod_db <- ModSeqR:::.modhelper_connectDB(mod_db)
-  
+
   # Helper for quoting identifiers
-  qi <- function(x) as.character(DBI::dbQuoteIdentifier(mod_db$con, x))
-  
+  qi <- function(x) as.character(DBI::dbQuoteIdentifier(.get_con(mod_db), x))
+
   # ---- Validate columns ----
-  cols <- DBI::dbListFields(mod_db$con, input_table)
+  cols <- DBI::dbListFields(.get_con(mod_db), input_table)
   required <- c("read_position", "read_length")
   missing <- setdiff(required, cols)
   if (length(missing) > 0) {
-    mod_db <- ModSeqR:::.modhelper_closeDB(mod_db)
     stop(glue::glue(
       "Input table '{input_table}' is missing required column(s): ",
       paste(missing, collapse = ", "), "."
     ))
   }
-  
+
   # ---- Build trimming conditions (ONLY trimming; no sample filtering here) ----
   trim_conds <- character(0)
-  
+
   if (trim_start) {
     trim_conds <- c(
       trim_conds,
@@ -106,25 +109,23 @@ trim_mod_reads <- function(mod_db,
       glue::glue("{qi('read_position')} < {qi('read_length')} * (1 - {by_frac})")
     )
   }
-  
+
   trim_clause <- paste(trim_conds, collapse = " AND ")
-  
+
   # ---- Optional sample restriction: trim ONLY selected samples, keep others intact ----
   if (!is.null(samples)) {
     if (!"sample_name" %in% cols) {
-      mod_db <- ModSeqR:::.modhelper_closeDB(mod_db)
       stop(glue::glue(
         "samples was provided, but input table '{input_table}' has no 'sample_name' column."
       ))
     }
     samples <- as.character(samples)
     if (length(samples) == 0) {
-      mod_db <- ModSeqR:::.modhelper_closeDB(mod_db)
       stop("samples was provided but is empty. Use NULL to trim all samples.")
     }
-    
-    sample_sql <- paste(DBI::dbQuoteString(mod_db$con, samples), collapse = ", ")
-    
+
+    sample_sql <- paste(DBI::dbQuoteString(.get_con(mod_db), samples), collapse = ", ")
+
     # Keep all rows for non-target samples; trim only target samples
     where_clause <- glue::glue("
       (
@@ -140,17 +141,10 @@ trim_mod_reads <- function(mod_db,
     # Trim all samples
     where_clause <- trim_clause
   }
-  
-  # ---- Execute ----
-  query <- glue::glue("
-    CREATE OR REPLACE TABLE {qi(output_table)} AS
-    SELECT *
-    FROM {qi(input_table)}
-    WHERE {where_clause}
-  ")
-  
-  DBI::dbExecute(mod_db$con, query)
-  
+
+  query <- glue::glue("SELECT * FROM {qi(input_table)} WHERE {where_clause}")
+  mod_db <- .mod_query(mod_db, input_table, output_table, as.character(query), kind = "trim")
+
   elapsed <- Sys.time() - start_time
   message(sprintf(
     "trim_mod_reads: wrote '%s' from '%s' (by_frac=%.3f, start=%s, end=%s, samples=%s) in %.2f sec",
@@ -158,8 +152,10 @@ trim_mod_reads <- function(mod_db,
     if (is.null(samples)) "ALL" else paste(samples, collapse = ","),
     as.numeric(elapsed, units = "secs")
   ))
-  
+
+  mod_db$last_result <- dplyr::tbl(.get_con(mod_db), output_table) |>
+    dplyr::count(sample_name) |>
+    dplyr::collect()
   mod_db$current_table <- output_table
-  mod_db <- ModSeqR:::.modhelper_closeDB(mod_db)
   invisible(mod_db)
 }

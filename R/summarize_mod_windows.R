@@ -1,312 +1,287 @@
-#' Summarize methylation in sliding windows
+#' Summarize modification calls in bounded, restartable windows
 #'
-#' Aggregates call-level rows from \code{input_table} (typically \code{"calls"})
-#' into per-sample window summaries written to \code{output_table} (default \code{"windows"}).
-#' Windows are created using a \strong{tiling + offsets} strategy so that every
-#' \code{start} position is assigned to one or more windows depending on the
-#' \code{step_size}. For each window the function computes:
-#' total modification sites, total calls, per-class counts, and per-class fractions.
+#' Computes window counts using cumulative position counts and endpoint lookups.
+#' No position-by-offset cross product or locus data frame is created in R.
 #'
-#' @section How modification codes work:
-#' Pass \code{mod_code} as single codes (e.g. \code{"m"}, \code{"h"}, \code{"a"})
-#' or combinations with \code{"+"} (e.g. \code{"m + h"}). Labels are created by
-#' removing spaces and \code{"+"} (e.g. \code{"m + h"} → \code{"mh"}). For each
-#' label the table includes \code{<label>_counts} and \code{<label>_frac}. The
-#' unmodified class is defined by \code{unmod_code} (default \code{"-"}), named
-#' using \code{unmod_label} (default \code{"c"} → \code{c_counts}, \code{c_frac}).
+#' @param mod_db A mod_db object from make_mod_db() or connect_mod_db().
+#' @param input_table Raw calls, or a position-count table with num_calls and the
+#'   requested count columns. Position inputs are anchored at start.
+#' @param output_table Name of the completed window table.
+#' @param window_size Positive integer window width, default 1000 bases.
+#' @param step_size Positive integer distance between window starts, default 10.
+#' @param chrs Optional chromosome names; NULL selects all chromosomes.
+#' @param samples Optional sample names; NULL selects all samples.
+#' @param mod_code Modification codes or combinations, e.g. c("m", "h", "m + h").
+#' @param unmod_code Unmodified call code, default "-".
+#' @param unmod_label Output label for unmodified counts, default "c".
+#' @param min_num_calls Minimum calls per emitted window, at least one.
+#' @param batch_size Maximum windows per SQL batch. NULL plans each partition
+#'   from engine memory, count-column width and peak local input density.
+#'   Also capped by the configured genomic span divided by step_size.
+#'   This controls window output size, not the raw input or the DuckDB memory cap.
+#' @param overwrite Allow replacement of an existing output. Its previous contents
+#'   are retained under a version name recorded by get_mod_window_status().
+#' @param resume Resume an unfinished matching run, default TRUE. Parameters and
+#'   an input content fingerprint must match. FALSE starts a new run and retains
+#'   the old run's intermediate data for inspection.
+#' @param progress Display progress; interactive sessions show a progress bar,
+#'   non-interactive sessions report partitions and periodic batch progress.
 #'
-#' @param mod_db Path to a \code{.mod.db} DuckDB file or a \code{"mod_db"} object.
-#'   A connection is opened via internal helpers and closed/cleaned on return.
-#' @param input_table Source table containing call-level records (default \code{"calls"}).
-#'   Must contain at least: \code{sample_name}, \code{chrom}, \code{start}, \code{call_code}.
-#' @param output_table Destination window table name (default \code{"windows"}).
-#' @param window_size Integer window width in bases (default \code{1000}).
-#' @param step_size Step, in bases, used to create staggered window offsets
-#'   (default \code{10}). Offsets are \code{seq(1, window_size - 1, by = step_size)}.
-#' @param chrs Optional character vector of chromosome filters. If \code{NULL} (default),
-#'   all chromosomes present in the data are used.
-#' @param samples Optional character vector of \code{sample_name}s to include. If \code{NULL},
-#'   all samples present in \code{input_table} are processed.
-#' @param mod_code Character vector of modification specs to count (single codes or
-#'   \code{"code1 + code2"} combinations). Default \code{c("m","h","m + h")}.
-#' @param unmod_code Call code representing unmodified (default \code{"-"}).
-#' @param unmod_label Label used to name unmodified columns (default \code{"c"}).
-#' @param min_num_calls Minimum total calls required for a window to be written
-#'   (default \code{1}). Windows below this threshold are skipped.
-#' @param batch_size Optional integer number of chromosomes to process per batch
-#'   for each sample. If \code{NULL}, all chromosomes for a sample are processed together.
-#' @param temp_dir Directory for DuckDB temporary files (default \code{tempdir()}).
-#' @param threads Integer DuckDB thread count. If \code{NULL}, an internal heuristic
-#'   (typically all-but-one core) is used.
-#' @param memory_limit DuckDB memory limit string (e.g. \code{"16384MB"}).
-#'   If \code{NULL}, an internal heuristic (~80\% of RAM) is used.
-#' @param overwrite If \code{TRUE} and \code{output_table} exists, it is dropped before writing.
-#'
+#' @param reuse Reuse a matching completed window summary after validating input
+#'   and output contents. Default TRUE; reuse=FALSE forces recomputation.
+#' @param use_cache Reuse a validated position-count cache for raw input, default TRUE.
 #' @details
-#' For each sample, the function first aggregates per-position counts from
-#' \code{input_table} (\code{num_calls} plus dynamically generated
-#' \code{<label>_counts} per \code{mod_code}/\code{unmod_code}). Position
-#' aggregation is computed chromosome-by-chromosome per sample to reduce peak
-#' \code{GROUP BY} resource usage. It then creates
-#' sliding windows by assigning each position to a window start computed as:
-#' \deqn{temp\_start = start - ((start - offset) \bmod window\_size).}
-#' For each \code{offset} in \code{seq(1, window_size - 1, by = step_size)}, it
-#' sums counts over \code{[temp_start, temp_start + window_size - 1]} and writes:
-#' \itemize{
-#'   \item \code{num_sites}: number of positions aggregated in the window
-#'   \item \code{num_calls}: sum of \code{num_calls}
-#'   \item \code{<label>_counts}: summed counts for each label
-#'   \item \code{<label>_frac}: \code{<label>_counts / num_calls} (NULL if \code{num_calls == 0})
-#' }
-#' Window aggregation can be split by chromosome groups using \code{batch_size}.
-#' Resource pragmas (\code{temp_directory}, \code{threads}, \code{memory_limit}) are set
-#' via internal heuristics unless overridden.
+#' Windows use a zero-origin grid and 0-based half-open coordinates:
+#' [k * step_size, k * step_size + window_size). Only windows containing calls
+#' are considered. Empty genomic gaps are skipped. Width need not be divisible
+#' by step, and step may exceed width. Calls at position zero are retained.
+#' Window ends are not clipped because contig lengths are not required.
 #'
-#' @return (Invisibly) a \code{"mod_db"} object pointing to the same DB file with
-#'   \code{current_table} set to \code{output_table}. The created table has columns:
-#'   \itemize{
-#'     \item \code{sample_name}, \code{chrom}, \code{start}, \code{end},
-#'           \code{num_sites}, \code{num_calls},
-#'     \item for each label in \code{c(unmod_label, parsed(mod_code))}:
-#'           \code{<label>_counts}, \code{<label>_frac}.
-#'   }
+#' These coordinates correct the legacy offset implementation. Existing tables
+#' are not relabeled or automatically migrated. Recompute summaries from calls
+#' to adopt the new coordinates; legacy position tables may have lost position
+#' zero and must first be rebuilt from calls.
 #'
-#' @examples
-#' \dontrun{
-#' # Default m/h windows (1kb windows, 10bp staggered offsets)
-#' summarize_mod_windows("my_db.mod.db")
+#' Persistent per-sample/chromosome prefix tables and batch checkpoints live in
+#' the database, independently of disposable scratch. Building each prefix is
+#' a SQL aggregation/sort that can spill under the connection memory limit; it
+#' is subdivided into local prefix preparations covering each output block plus its window width.
+#' For cohorts with at least 32 samples and one million input rows, a reusable
+#' sample-partitioned Parquet layout stores only the needed input columns beside
+#' the database. This avoids repeated cohort scans for long shared-prefix sample
+#' names. Writer groups are bounded by engine memory; completed file chunks are
+#' reused after size/mtime validation and travel with packed projects.
+#' No raw cohort data enters R. An initial fingerprint scan detects changed
+#' inputs on restart. Completed output is published by a transactional rename.
 #'
-#' # Custom mod codes with a novel 'a' code and stricter filtering
-#' summarize_mod_windows(
-#'   mod_db        = "my_db.mod.db",
-#'   mod_code      = c("a", "m + h"),
-#'   min_num_calls = 25,
-#'   window_size   = 2000,
-#'   step_size     = 20
-#' )
-#'
-#' # Limit to selected samples and chromosomes; recreate table if present
-#' summarize_mod_windows(
-#'   mod_db       = "my_db.mod.db",
-#'   samples      = c("Astrocytes","Blood_Plasma"),
-#'   chrs         = c("chr1","chrX"),
-#'   overwrite    = TRUE
-#' )
-#' }
-#'
-#' @seealso
-#' \code{\link{make_mod_db}},
-#' \code{\link{summarize_mod_positions}},
-#' \code{\link{summarize_mod_regions}},
-#' \code{\link{calc_mod_diff}}
-#'
-#' @importFrom DBI dbExecute dbExistsTable dbGetQuery dbQuoteIdentifier dbRemoveTable
-#' @importFrom glue glue
+#' @return Invisibly, mod_db with current_table and per-sample output row counts
+#'   in last_result. Use get_mod_window_status() to inspect recovery/version state.
 #' @export
-
-summarize_mod_windows <- function(mod_db,
-                                  input_table  = "calls",
-                                  output_table = "windows",
-                                  window_size = 1000,
-                                  step_size = 10,
-                                  chrs = NULL,
-                                  samples = NULL,             # NULL = all samples
-                                  mod_code    = c("m", "h", "m + h"),
-                                  unmod_code  = "-",
-                                  unmod_label = "c",
-                                  min_num_calls = 1,
-                                  batch_size = NULL,
-                                  temp_dir = tempdir(),
-                                  threads = NULL,             # default: all-but-one
-                                  memory_limit = NULL,        # default: ~80% RAM
-                                  overwrite = TRUE)
-{
-  start_time <- Sys.time()
-  mod_db <- ModSeqR:::.modhelper_connectDB(mod_db)
-  
-  # Resource caps
-  caps <- .auto_duckdb_resource_caps(0.80)
-  thr  <- if (is.null(threads)) caps$threads else threads
-  mem  <- if (is.null(memory_limit)) caps$memory_limit else memory_limit
-  
-  dir.create(temp_dir, recursive = TRUE, showWarnings = FALSE)
-  DBI::dbExecute(mod_db$con, sprintf("PRAGMA temp_directory='%s';", temp_dir))
-  DBI::dbExecute(mod_db$con, sprintf("PRAGMA memory_limit='%s';", mem))
-  DBI::dbExecute(mod_db$con, sprintf("PRAGMA threads=%d;", thr))
-  
-  in_id  <- as.character(DBI::dbQuoteIdentifier(mod_db$con, input_table))
-  out_id <- as.character(DBI::dbQuoteIdentifier(mod_db$con, output_table))
-  
-  if (DBI::dbExistsTable(mod_db$con, output_table) && overwrite)
-    DBI::dbRemoveTable(mod_db$con, output_table)
-  
-  # Sample list
-  samp_query <- sprintf("SELECT DISTINCT sample_name FROM %s WHERE sample_name IS NOT NULL", in_id)
-  all_samps <- DBI::dbGetQuery(mod_db$con, samp_query)[,1]
-  if (!is.null(samples)) {
-    all_samps <- intersect(all_samps, samples)
+summarize_mod_windows <- function(mod_db, input_table = "calls", output_table = "windows",
+                                  window_size = 1000, step_size = 10, chrs = NULL,
+                                  samples = NULL, mod_code = c("m", "h", "m + h"),
+                                  unmod_code = "-", unmod_label = "c", min_num_calls = 1,
+                                  batch_size = NULL, overwrite = TRUE, resume = TRUE,
+                                  progress = TRUE, use_cache = TRUE, reuse = TRUE) {
+  mod_db <- .modhelper_connectDB(mod_db)
+  con <- .get_con(mod_db)
+  qi <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  qs <- function(x) as.character(DBI::dbQuoteString(con, as.character(x)))
+  for (nm in c("input_table", "output_table")) {
+    x <- get(nm)
+    if (!is.character(x) || length(x) != 1L || is.na(x) || !nzchar(x) ||
+      startsWith(x, "_modseqr_")) {
+      stop(nm, " must be a non-reserved table name.")
+    }
   }
-  if (length(all_samps) == 0) stop("No samples found.")
-  
-  specs   <- .parse_mod_specs(mod_code)
-  cntsql  <- .build_pos_count_sql(unmod_code, unmod_label, specs)
-  countsS <- cntsql$select_counts_pos
-  labels  <- cntsql$labels_all
-  
-  cat("Summarizing Windows...\n")
-  
-  # Prepare output schema with dynamic columns
-  count_nulls <- paste(sprintf("CAST(NULL AS BIGINT) AS %s_counts", labels), collapse = ",\n      ")
-  frac_nulls  <- paste(sprintf("CAST(NULL AS DOUBLE) AS %s_frac", labels),  collapse = ",\n      ")
-  schema_sql <- glue::glue("
-    CREATE TABLE IF NOT EXISTS {out_id} AS
-    SELECT
-      CAST(NULL AS VARCHAR) AS sample_name,
-      CAST(NULL AS VARCHAR) AS chrom,
-      CAST(NULL AS BIGINT)  AS start,
-      CAST(NULL AS BIGINT)  AS \"end\",
-      CAST(NULL AS BIGINT)  AS num_sites,
-      CAST(NULL AS BIGINT)  AS num_calls,
-      {count_nulls},
-      {frac_nulls}
-    WHERE 1=0;
-  ")
-  DBI::dbExecute(mod_db$con, schema_sql)
-  
-  offsets <- seq(1, window_size - 1, by = step_size)
-  
-  # If no chromosomes specified, use all unique chroms in the data
-  if (is.null(chrs)) {
-    chrs <- DBI::dbGetQuery(
-      mod_db$con,
-      sprintf("SELECT DISTINCT chrom FROM %s ORDER BY chrom", in_id)
-    )[, 1]
+  if (input_table == output_table) stop("input_table and output_table must differ.")
+  for (nm in c("overwrite", "resume", "progress", "use_cache", "reuse")) {
+    x <- get(nm)
+    if (!is.logical(x) || length(x) != 1L || is.na(x)) stop(nm, " must be TRUE or FALSE.")
   }
-  
-  chr_clause <- .chrom_filter_sql(chrs)
-  
-  chrom_batch_size <- if (is.null(batch_size)) {
-    NA_integer_
+  window_size <- .window_integer(window_size, "window_size")
+  step_size <- .window_integer(step_size, "step_size")
+  min_num_calls <- .window_integer(min_num_calls, "min_num_calls")
+  if (!is.null(batch_size)) batch_size <- min(.window_integer(batch_size, "batch_size", 1000000), max(1, floor(.mod_block_bp() / step_size)))
+  for (nm in c("chrs", "samples")) {
+    x <- get(nm)
+    if (!is.null(x) && (!is.character(x) || !length(x) || anyNA(x) || any(!nzchar(x)))) {
+      stop(nm, " must be NULL or a nonempty character vector.")
+    }
+  }
+  .modhelper_check_cols(con, input_table, c("sample_name", "chrom", "start"))
+  specs <- .parse_mod_specs(mod_code)
+  cnt <- .build_pos_count_sql(unmod_code, unmod_label, specs)
+  labels <- cnt$labels_all
+  if (anyDuplicated(labels) || any(!grepl("^[A-Za-z][A-Za-z0-9_]*$", labels))) {
+    stop("Modification labels must be unique SQL-safe names beginning with a letter.")
+  }
+  if (identical(input_table, "calls")) .mod_assert_sources(con)
+  fields <- DBI::dbListFields(con, input_table)
+  if (use_cache && "call_code" %in% fields) {
+    cached <- .mod_cached_positions(mod_db, input_table, mod_code, unmod_code, unmod_label, chrs, samples)
+    input_table <- cached$current_table
+    fields <- DBI::dbListFields(con, input_table)
+  }
+  raw <- "call_code" %in% fields
+  count_cols <- paste0(labels, "_counts")
+  if (!raw) {
+    .modhelper_check_cols(con, input_table, c("num_calls", count_cols))
+    if (any(c("num_sites", "region_name") %in% fields)) {
+      stop("Expected raw calls or position counts, not windows or regions.")
+    }
+  }
+  where <- "start >= 0 AND sample_name IS NOT NULL AND chrom IS NOT NULL"
+  if (!is.null(chrs)) where <- paste(where, "AND chrom IN (", paste(qs(chrs), collapse = ","), ")")
+  if (!is.null(samples)) where <- paste(where, "AND sample_name IN (", paste(qs(samples), collapse = ","), ")")
+  src <- sprintf("SELECT * FROM %s WHERE %s", qi(input_table), where)
+  if (progress) message("Checking window inputs and recovery state...")
+  hash_cols <- c("sample_name", "chrom", "start", if (raw) "call_code" else c("num_calls", count_cols))
+  h <- paste0("hash(", paste(qi(hash_cols), collapse = ","), ")")
+  fingerprint <- DBI::dbGetQuery(con, sprintf(
+    "SELECT COUNT(*)::VARCHAR AS n, BIT_XOR(%s)::VARCHAR AS xor_hash,
+       SUM(%s::HUGEINT)::VARCHAR AS sum_hash,
+       COUNT(*) FILTER (WHERE start != FLOOR(start) OR start > 9007199254740991 - %s) AS bad
+     FROM (%s) s", h, h, .window_num(window_size), src
+  ))
+  if (fingerprint$bad > 0) stop("Positions must be integer coordinates within the exact numeric range.")
+  input_rows <- as.numeric(fingerprint$n)
+  fingerprint$bad <- NULL
+  fingerprint <- .window_signature(fingerprint)
+  signature <- .window_signature(list(
+    version = 2L, input_table, window_size, step_size,
+    sort(unique(chrs)), sort(unique(samples)), mod_code, unmod_code, unmod_label,
+    min_num_calls, batch_size, raw, fields
+  ))
+  .window_init_catalog(con)
+  pending <- DBI::dbGetQuery(con, paste0(
+    "SELECT * FROM _modseqr_window_runs WHERE output_table = ",
+    qs(output_table), " AND status IN ('running', 'failed') ORDER BY created_at DESC LIMIT 1"
+  ))
+  complete <- DBI::dbGetQuery(con, paste0(
+    "SELECT * FROM _modseqr_window_runs WHERE output_table=",
+    qs(output_table), " AND status='complete' ORDER BY created_at DESC LIMIT 1"
+  ))
+  if (reuse && !(resume && nrow(pending)) && nrow(complete) &&
+    complete$parameters == signature && complete$fingerprint == fingerprint &&
+    !is.na(complete$result_signature) && DBI::dbExistsTable(con, output_table) &&
+    complete$result_signature == .mod_input_signature(con, output_table)) {
+    if (progress) message("Reusing windows: ", output_table)
+    mod_db$current_table <- output_table
+    mod_db$last_result <- DBI::dbGetQuery(con, sprintf("SELECT sample_name,COUNT(*) n FROM %s GROUP BY sample_name ORDER BY sample_name", qi(output_table)))
+    return(invisible(mod_db))
+  }
+  if (DBI::dbExistsTable(con, output_table) && !overwrite) {
+    stop("Output table exists. Choose another name or set overwrite = TRUE.")
+  }
+  if (resume && nrow(pending)) {
+    if (pending$parameters != signature || pending$fingerprint != fingerprint) {
+      stop("Cannot resume: window parameters or input contents changed. Use a new output name or resume = FALSE.")
+    }
+    run <- pending
   } else {
-    as.integer(batch_size[1])
+    id <- basename(tempfile("w"))
+    run <- data.frame(
+      run_id = id, input_table = input_table, output_table = output_table,
+      parameters = signature, fingerprint = fingerprint, status = "running",
+      stage_schema = paste0("_modseqr_", id), result_table = paste0("_modseqr_windows_", id),
+      previous_table = NA_character_, error = NA_character_, stringsAsFactors = FALSE
+    )
+    DBI::dbWithTransaction(con, {
+      if (nrow(pending)) DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status = 'abandoned' WHERE run_id = ", qs(pending$run_id)))
+      DBI::dbExecute(con, paste("CREATE SCHEMA", qi(run$stage_schema)))
+      DBI::dbWriteTable(con, "_modseqr_window_runs", run, append = TRUE)
+      counts_schema <- paste(paste0(qi(c("num_sites", "num_calls", count_cols)), " BIGINT"), collapse = ", ")
+      frac_schema <- paste(paste0(qi(paste0(labels, "_frac")), " DOUBLE"), collapse = ", ")
+      DBI::dbExecute(con, sprintf(
+        "CREATE TABLE %s (sample_name VARCHAR, chrom VARCHAR, start BIGINT, \"end\" BIGINT, %s, %s)",
+        qi(run$result_table), counts_schema, frac_schema
+      ))
+      DBI::dbExecute(con, sprintf("CREATE TABLE %s.partitions AS SELECT
+        ROW_NUMBER() OVER (ORDER BY sample_name, chrom) AS id, sample_name, chrom,
+        FALSE AS prepared, FALSE AS done FROM (%s) s GROUP BY sample_name, chrom", qi(run$stage_schema), src))
+    })
   }
-  if (!is.na(chrom_batch_size) && chrom_batch_size < 1) {
-    stop("batch_size must be >= 1 when provided.")
+  stage <- qi(run$stage_schema)
+  rid <- qs(run$run_id)
+  DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status = 'running', error = NULL WHERE run_id = ", rid))
+  success <- FALSE
+  on.exit(if (!success) {
+    try(DBI::dbExecute(con, paste0(
+      "UPDATE _modseqr_window_runs SET status = 'failed' WHERE run_id = ", rid
+    )), silent = TRUE)
+  }, add = TRUE)
+  metrics <- c("num_sites", "num_calls", count_cols)
+  width <- .window_num(window_size)
+  step <- .window_num(step_size)
+  total_parts <- DBI::dbGetQuery(con, paste0("SELECT COUNT(*) AS n FROM ", stage, ".partitions"))$n
+  layout_sources <- NULL
+  layout_samples <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT sample_name::VARCHAR sample_name FROM ", stage, ".partitions ORDER BY sample_name"))$sample_name
+  if (length(layout_samples) >= 32 && input_rows >= 1e6) {
+    layout_sources <- .mod_window_layout(mod_db, input_table, src, fingerprint, hash_cols, layout_samples)
   }
-  
-  # Process each sample separately
-  for (samp in all_samps) {
-    samp_esc <- gsub("'", "''", samp)
-
-    chrom_q <- glue::glue("\
-      SELECT DISTINCT chrom
-      FROM {in_id}
-      WHERE sample_name = '{samp_esc}' AND start > 0{chr_clause}
-      ORDER BY chrom
-    ")
-    sample_chroms <- DBI::dbGetQuery(mod_db$con, chrom_q)[, 1]
-    if (length(sample_chroms) == 0) {
-      next
-    }
-
-    count_nulls_pos <- paste(sprintf("CAST(NULL AS BIGINT) AS %s_counts", labels), collapse = ",\n          ")
-    pos_schema_sql <- glue::glue("\
-      CREATE OR REPLACE TEMP TABLE temp_positions AS
-      SELECT
-          CAST(NULL AS VARCHAR) AS sample_name,
-          CAST(NULL AS VARCHAR) AS chrom,
-          CAST(NULL AS BIGINT)  AS start,
-          CAST(NULL AS BIGINT)  AS num_calls,
-          {count_nulls_pos}
-      WHERE 1=0
-    ")
-    DBI::dbExecute(mod_db$con, pos_schema_sql)
-
-    for (chr in sample_chroms) {
-      chr_esc <- gsub("'", "''", chr)
-      agg_chr_sql <- glue::glue("\
-        INSERT INTO temp_positions
-        SELECT
-            sample_name,
-            chrom,
-            start,
-            COUNT(*) AS num_calls,
-            {countsS}
-        FROM {in_id}
-        WHERE sample_name = '{samp_esc}'
-          AND chrom = '{chr_esc}'
-          AND start > 0
-        GROUP BY sample_name, chrom, start
-      ")
-      DBI::dbExecute(mod_db$con, agg_chr_sql)
-    }
-    
-    # Dynamic SUMs for counts & fractions at window level
-    sum_counts <- paste(sprintf("SUM(%s_counts) AS %s_counts", labels, labels),
-                        collapse = ",\n            ")
-    frac_cols <- paste(sprintf(
-      "CASE WHEN SUM(num_calls) = 0 THEN NULL ELSE SUM(%s_counts) * 1.0 / SUM(num_calls) END AS %s_frac",
-      labels, labels), collapse = ",\n            ")
-
-    chroms <- DBI::dbGetQuery(mod_db$con,
-                              "SELECT DISTINCT chrom FROM temp_positions ORDER BY chrom")$chrom
-    if (length(chroms) == 0) {
-      DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_positions;")
-      next
-    }
-    this_batch <- if (is.na(chrom_batch_size)) length(chroms) else chrom_batch_size
-    
-    for (chrom_start in seq.int(1, length(chroms), by = this_batch)) {
-      chrom_end <- min(chrom_start + this_batch - 1, length(chroms))
-      chrom_slice <- chroms[chrom_start:chrom_end]
-      chrom_vals <- paste(sprintf("'%s'", gsub("'", "''", chrom_slice)), collapse = ", ")
-
-      for (offset in offsets) {
-        win_sql <- glue::glue("
-          CREATE TEMP TABLE temp_table AS
-          WITH window_map AS (
-            SELECT 
-              sample_name,
-              chrom,
-              start,
-              (start - ((start - {offset}) % {window_size})) AS temp_start,
-              num_calls,
-              {paste(sprintf('%s_counts', labels), collapse = ', ')}
-            FROM temp_positions
-            WHERE chrom IN ({chrom_vals})
-          )
-          SELECT 
-            sample_name,
-            chrom,
-            temp_start AS start,
-            temp_start + {window_size} - 1 AS \"end\",
-            COUNT(*)              AS num_sites,   -- one row per position
-            SUM(num_calls)        AS num_calls,
-            {sum_counts},
-            {frac_cols}
-          FROM window_map
-          GROUP BY sample_name, chrom, temp_start
-          HAVING SUM(num_calls) >= {min_num_calls};
-        ")
-
-        DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_table;")
-        DBI::dbExecute(mod_db$con, win_sql)
-
-        ins_sql <- glue::glue("INSERT INTO {out_id} SELECT * FROM temp_table;")
-        DBI::dbExecute(mod_db$con, ins_sql)
-
-        DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_table;")
+  started <- Sys.time()
+  tryCatch(
+    {
+      repeat {
+        part <- DBI::dbGetQuery(con, paste0("SELECT * FROM ", stage, ".partitions WHERE NOT done ORDER BY id LIMIT 1"))
+        if (!nrow(part)) break
+        if (progress) message("Sample ", part$sample_name, ", ", part$chrom, " (", part$id, "/", total_parts, ")")
+        if (!part$prepared) {
+          part_src <- if (is.null(layout_sources)) src else layout_sources[[part$sample_name]]
+          .window_prepare_partition(con, stage, part_src, part, raw, cnt, width, step, batch_size)
+        }
+        if (!is.null(layout_sources)) DBI::dbExecute(con, sprintf(
+          "CREATE OR REPLACE VIEW %s.source AS SELECT * FROM (%s) s WHERE sample_name=%s AND chrom=%s",
+          stage, layout_sources[[part$sample_name]], qs(part$sample_name), qs(part$chrom)))
+        counts <- DBI::dbGetQuery(con, paste0("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE done) AS completed FROM ", stage, ".jobs"))
+        pb <- if (progress && interactive() && counts$total > 0) utils::txtProgressBar(min = 0, max = counts$total, initial = counts$completed, style = 3) else NULL
+        last_message <- Sys.time()
+        tryCatch(
+          {
+            repeat {
+              job <- DBI::dbGetQuery(con, paste0("SELECT lo, hi FROM ", stage, ".jobs WHERE NOT done ORDER BY lo LIMIT 1"))
+              if (!nrow(job)) break
+              DBI::dbWithTransaction(con, {
+                .window_insert_batch(
+                  con, stage, qi(run$result_table), part, job, metrics, labels,
+                  window_size, step_size, min_num_calls
+                )
+                DBI::dbExecute(con, sprintf("UPDATE %s.jobs SET done = TRUE WHERE lo = %s", stage, .window_num(job$lo)))
+              })
+              counts$completed <- counts$completed + 1
+              if (!is.null(pb)) utils::setTxtProgressBar(pb, counts$completed)
+              if (progress && is.null(pb) && (counts$completed == counts$total ||
+                as.numeric(difftime(Sys.time(), last_message, units = "secs")) >= 30)) {
+                message("  Windows: ", counts$completed, "/", counts$total, " batches complete")
+                last_message <- Sys.time()
+              }
+              .window_batch_completed(run$run_id, part$id, counts$completed)
+            }
+          },
+          finally = if (!is.null(pb)) close(pb)
+        )
+        DBI::dbWithTransaction(con, {
+          DBI::dbExecute(con, sprintf("UPDATE %s.partitions SET done = TRUE WHERE id = %s", stage, .window_num(part$id)))
+          DBI::dbExecute(con, paste0("DROP TABLE IF EXISTS ", stage, ".prefix"))
+          DBI::dbExecute(con, paste0("DROP VIEW IF EXISTS ", stage, ".source"))
+          DBI::dbExecute(con, paste0("DROP TABLE IF EXISTS ", stage, ".specs"))
+          DBI::dbExecute(con, paste0("DROP TABLE ", stage, ".jobs"))
+        })
+        # Rows and progress markers are already durable in the local WAL.
+        # Let the configured WAL threshold trigger checkpoints, as positions do.
       }
+      result_signature <- .mod_input_signature(con, run$result_table)
+      DBI::dbWithTransaction(con, {
+        if (DBI::dbExistsTable(con, output_table)) {
+          .mod_stale_descendants(con, output_table)
+          backup <- paste0("_modseqr_previous_", run$run_id)
+          DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", qi(output_table), qi(backup)))
+          DBI::dbExecute(con, paste0(
+            "UPDATE _modseqr_window_runs SET status = 'superseded', result_table = ", qs(backup),
+            " WHERE result_table = ", qs(output_table), " AND status IN ('complete','stale')"
+          ))
+          if (DBI::dbExistsTable(con, "_modseqr_runs")) {
+            DBI::dbExecute(con, paste0(
+              "UPDATE _modseqr_runs SET status='superseded',result_table=", qs(backup),
+              " WHERE output_table=", qs(output_table), " AND status IN ('complete','stale')"
+            ))
+          }
+          DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET previous_table = ", qs(backup), " WHERE run_id = ", rid))
+        }
+        DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME TO %s", qi(run$result_table), qi(output_table)))
+        DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET status = 'complete', result_table = ", qs(output_table), ",result_signature=", qs(result_signature), " WHERE run_id = ", rid))
+        DBI::dbExecute(con, paste("DROP SCHEMA", stage, "CASCADE"))
+      })
+      success <- TRUE
+    },
+    error = function(e) {
+      try(DBI::dbExecute(con, paste0("UPDATE _modseqr_window_runs SET error = ", qs(conditionMessage(e)), " WHERE run_id = ", rid)), silent = TRUE)
+      stop(e)
     }
-    
-    DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_positions;")
-  }
-  
-  end_time <- Sys.time()
-  message("Windows table created as ", output_table,
-          " (", round(as.numeric(end_time - start_time, "mins"), 2), " min).")
-  
+  )
   mod_db$current_table <- output_table
-  mod_db <- ModSeqR:::.modhelper_cleanup(mod_db)
+  mod_db$last_result <- DBI::dbGetQuery(con, sprintf("SELECT sample_name, COUNT(*) AS n FROM %s GROUP BY sample_name ORDER BY sample_name", qi(output_table)))
+  if (progress) message("Windows ready in '", output_table, "' (", round(as.numeric(difftime(Sys.time(), started, units = "secs")), 1), "s).")
   invisible(mod_db)
 }

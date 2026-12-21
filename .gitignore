@@ -1,0 +1,10 @@
+# Native package build products
+src/*.o
+src/*.so
+src/*.dll
+src/*.dylib
+src/Makevars
+
+# Local real-data benchmarks and sample metadata
+/review/scalability/local-old-young/
+/review/scalability/__pycache__/

@@ -4,12 +4,14 @@
 \alias{run_mod_sql}
 \title{Execute a query on a mod Database}
 \usage{
-run_mod_sql(mod_db, query)
+run_mod_sql(mod_db, query, affected_tables = NULL)
 }
 \arguments{
 \item{mod_db}{Path to the DuckDB database file (e.g., `"my_data.mod.db"`).}
 
 \item{query}{An sql query supported by the duckdb database framework.}
+
+\item{affected_tables}{Changed input table names. NULL conservatively marks all managed outputs stale; character() declares no table changes.}
 }
 \value{
 a mod_db object to allow piping
@@ -22,7 +24,8 @@ Connects to a DuckDB database, evaluates a user-supplied sql query and closes th
 # Count the number of rows in the calls table
 run_mod_sql(
   mod_db = "my_data.mod.db",
-  query = "CREATE TABLE call_count AS SELECT COUNT(*) AS num_rows FROM calls;")
+  query = "CREATE TABLE call_count AS SELECT COUNT(*) AS num_rows FROM calls;"
+)
 }
 
 }

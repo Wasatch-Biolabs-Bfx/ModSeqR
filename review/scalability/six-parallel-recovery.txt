@@ -1,0 +1,141 @@
+ModSeqR v 2.0.0.9000
+Created by Wasatch Biolabs
+Research & Clinical Nanopore Sequencing
+www.wasatchbiolabs.com
+
+This package is licensed for personal
+and internal research use only.
+See the LICENSE file or visit
+https://github.com/Wasatch-Biolabs-Bfx/ModSeqR/blob/main/LICENSE.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//Rtmp8wBFwQ/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+Running differential analysis...
+
+  Differential tests: chr1, 12 loci complete
+  Differential tests: chr2, 12 loci complete
+Mod diff analysis complete! log_reg1 table successfully created!
+Time elapsed: 0.44 seconds
+
+# A tibble: 6 × 14
+  chrom start   end num_samples_case num_samples_control num_calls_case
+  <chr> <int> <int>            <dbl>               <dbl>          <dbl>
+1 chr1      1     2                2                   2             40
+2 chr1      2     3                2                   2             40
+3 chr1      3     4                2                   2             40
+4 chr1      4     5                2                   2             40
+5 chr1      5     6                2                   2             40
+6 chr1      6     7                2                   2             40
+# ℹ 8 more variables: num_calls_control <dbl>, mh_counts_case <dbl>,
+#   mh_counts_control <dbl>, mh_frac_case <dbl>, mh_frac_control <dbl>,
+#   meth_diff <dbl>, p_val <dbl>, p_adjust <dbl>
+Running differential analysis...
+
+Statistical input: chr1, block 0 ready
+Statistical input: chr2, block 0 ready
+starting worker pid=67615 on localhost:11912 at 16:25:55.859
+starting worker pid=67614 on localhost:11912 at 16:25:55.862
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//Rtmpv0Fngp/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpKmBGyL/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+  Differential tests: chr1, 12 loci complete
+  Differential tests: chr2, 12 loci complete
+Running differential analysis...
+
+starting worker pid=67667 on localhost:11912 at 16:25:57.878
+starting worker pid=67668 on localhost:11912 at 16:25:57.878
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpfC33iP/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//Rtmp7tzre5/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+Mod diff analysis complete! log_reg2 table successfully created!
+Time elapsed: 1.27 seconds
+
+# A tibble: 6 × 14
+  chrom start   end num_samples_case num_samples_control num_calls_case
+  <chr> <int> <int>            <dbl>               <dbl>          <dbl>
+1 chr1      1     2                2                   2             40
+2 chr1      2     3                2                   2             40
+3 chr1      3     4                2                   2             40
+4 chr1      4     5                2                   2             40
+5 chr1      5     6                2                   2             40
+6 chr1      6     7                2                   2             40
+# ℹ 8 more variables: num_calls_control <dbl>, mh_counts_case <dbl>,
+#   mh_counts_control <dbl>, mh_frac_case <dbl>, mh_frac_control <dbl>,
+#   meth_diff <dbl>, p_val <dbl>, p_adjust <dbl>
+PARALLEL RECOVERY MATCH: log_reg
+Running differential analysis...
+
+  Differential tests: chr1, 12 loci complete
+  Differential tests: chr2, 12 loci complete
+Mod diff analysis complete! beta_bin1 table successfully created!
+Time elapsed: 0.49 seconds
+
+# A tibble: 6 × 19
+  chrom start   end num_samples_case num_samples_control num_calls_case
+  <chr> <int> <int>            <dbl>               <dbl>          <dbl>
+1 chr1      1     2                2                   2             40
+2 chr1      2     3                2                   2             40
+3 chr1      3     4                2                   2             40
+4 chr1      4     5                2                   2             40
+5 chr1      5     6                2                   2             40
+6 chr1      6     7                2                   2             40
+# ℹ 13 more variables: num_calls_control <dbl>, mh_counts_case <dbl>,
+#   mh_counts_control <dbl>, mh_frac_case <dbl>, mh_frac_control <dbl>,
+#   meth_diff <dbl>, overdispersion <dbl>, lrt_stat <dbl>, fit_status <chr>,
+#   null_convergence <int>, alt_convergence <int>, p_val <dbl>, p_adjust <dbl>
+Running differential analysis...
+
+Statistical input: chr1, block 0 ready
+Statistical input: chr2, block 0 ready
+starting worker pid=67706 on localhost:11912 at 16:25:59.660
+starting worker pid=67707 on localhost:11912 at 16:25:59.660
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpUNrTYV/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//Rtmp0NaeBl/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+  Differential tests: chr1, 12 loci complete
+  Differential tests: chr2, 12 loci complete
+Running differential analysis...
+
+starting worker pid=67749 on localhost:11912 at 16:26:01.202
+starting worker pid=67750 on localhost:11912 at 16:26:01.202
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpDhqOJm/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpplswcB/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+Mod diff analysis complete! beta_bin2 table successfully created!
+Time elapsed: 1.24 seconds
+
+# A tibble: 6 × 19
+  chrom start   end num_samples_case num_samples_control num_calls_case
+  <chr> <int> <int>            <dbl>               <dbl>          <dbl>
+1 chr1      1     2                2                   2             40
+2 chr1      2     3                2                   2             40
+3 chr1      3     4                2                   2             40
+4 chr1      4     5                2                   2             40
+5 chr1      5     6                2                   2             40
+6 chr1      6     7                2                   2             40
+# ℹ 13 more variables: num_calls_control <dbl>, mh_counts_case <dbl>,
+#   mh_counts_control <dbl>, mh_frac_case <dbl>, mh_frac_control <dbl>,
+#   meth_diff <dbl>, overdispersion <dbl>, lrt_stat <dbl>, fit_status <chr>,
+#   null_convergence <int>, alt_convergence <int>, p_val <dbl>, p_adjust <dbl>
+PARALLEL RECOVERY MATCH: beta_bin

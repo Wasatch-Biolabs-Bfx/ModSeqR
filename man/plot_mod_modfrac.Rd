@@ -6,49 +6,75 @@
 \usage{
 plot_mod_modfrac(
   mod_db,
-  call_type = c("positions", "regions"),
+  input_table = "positions",
   plot = TRUE,
   save_path = NULL,
-  max_rows = NULL
+  max_rows = NULL,
+  call_type = NULL,
+  value = NULL,
+  cache = TRUE,
+  cache_version = NULL
 )
 }
 \arguments{
 \item{mod_db}{A string. The path to the database containing mod files from nanopore data.}
 
-\item{call_type}{A character vector specifying the type of data to retrieve from the database. 
-Default is "positions". Can also be "regions".}
+\item{input_table}{A string specifying the table name to retrieve data from.
+Default is \code{"positions"}.}
 
-\item{plot}{A logical value. If TRUE, a histogram of methylation values is plotted. Default is FALSE.}
+\item{plot}{A logical value. If TRUE, a histogram of methylation values is plotted. Default is TRUE.}
 
 \item{save_path}{Pathway to save the plot to. Usually .pdf or .png.}
 
 \item{max_rows}{The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.}
+
+\item{call_type}{Deprecated. Use \code{input_table} instead.}
+
+\item{value}{Optional fraction-column name as a string; defaults to mh_frac
+when available, otherwise m_frac. Reported distributions are percentages.}
+
+\item{cache}{Persist and reuse full-data distribution summaries, default TRUE.
+Random max_rows samples are never cached. FALSE recomputes without caching.}
+
+\item{cache_version}{Optional immutable input version string. NULL (default)
+validates the measured column with a content scan before reuse. Supplying a
+version skips that scan; the caller must change it whenever input values change.}
 }
 \value{
-If `plot` is FALSE, the function prints a summary of the methylation statistics and quantiles. 
-If `plot` is TRUE, it displays a histogram of methylation values.
+Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints
+  summary statistics when \code{plot = FALSE}, or a histogram when \code{plot = TRUE}.
+  \code{last_result} is set to the \code{ggplot} object when \code{plot = TRUE}.
 }
 \description{
-This function retrieves and calculates methylation statistics (mean methylation fractions) 
-from a specified table in the mod database. It can either return summary statistics or plot 
+This function retrieves and calculates methylation statistics (mean methylation fractions)
+from a specified table in the mod database. It can either return summary statistics or plot
 a histogram of the methylation values, depending on the user's preference.
 }
 \details{
-The function connects to the specified database, checks for the existence of the relevant table, 
-and retrieves methylation fraction data. If the table contains methylation data, it prioritizes 
-the `mh_frac` column over others. Depending on the `call_type`, it can compute statistics 
-for either per base or per region. If `plot` is set to TRUE, it generates a histogram of the 
+The function connects to the specified database, checks for the existence of the relevant table,
+and retrieves methylation fraction data. If the table contains methylation data, it prioritizes
+the `mh_frac` column over others. Depending on the input table type, it can compute statistics
+for either per base, per window, or per region. If `plot` is set to TRUE, it generates a histogram of the
 methylation values.
 }
 \note{
-The function assumes that the database has tables named according to the `call_type` parameter 
-(e.g., "positions", "regions"). It also expects specific columns for methylation data to exist.
+Missing and nonfinite fractions are omitted from distribution summaries.
 }
+\section{Bounded distributions}{
+
+Counts, moments and histogram bins are aggregated in DuckDB. Quantiles are
+approximate. With plot=FALSE, last_result contains summary, quantiles and bins;
+with plot=TRUE, these are attached to the plot as its statistics attribute.
+}
+
 \examples{
- # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
- 
- # Get methylation statistics for the 'positions' call type without plotting
- plot_mod_modfrac(mod_db = mod_db, call_type = "positions")
+\dontrun{
+# Requires an existing database with a positions table.
+mod_db <- connect_mod_db("my_data.mod.db")
+
+# Get methylation statistics for the 'positions' input table without plotting
+plot_mod_modfrac(mod_db = mod_db, input_table = "positions", plot = FALSE)
+disconnect_mod_db(mod_db)
+}
 
 }

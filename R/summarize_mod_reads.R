@@ -1,28 +1,56 @@
 #' Summarize Reads in a Database
 #'
-#' This function summarizes reads from a database, filtering and processing 
-#' the data based on a provided key table (if given). It computes statistics 
-#' on the reads such as the number of calls, CpG positions, and fractions of 
-#' methylation (`m`), hemi-methylation (`h`), and total calls. The function 
+#' This function summarizes reads from a database, filtering and processing
+#' the data based on a provided key table (if given). It computes statistics
+#' on the reads such as the number of calls, CpG positions, and fractions of
+#' methylation (`m`), hydroxymethylation (`h`), and total calls. The function
 #' interacts with the database to generate a `reads` table.
 #'
 #' @param mod_db A character string specifying the path to the DuckDB database.
-#' @param table_name A string specifying what the user would like the name to be called in the database. Default is "reads".
+#' @param input_table A string specifying the name of the input calls-format table
+#'   to summarize. Accepts any table with the required columns. Default is
+#'   \code{"calls"}. Required columns: \code{read_id}, \code{sample_name},
+#'   \code{chrom}, \code{start}, \code{end}, \code{read_length}, \code{call_code}.
+#' @param output_table A string specifying what the output table should be called
+#'   in the database. Default is \code{"reads"}.
+#' @param regions_table Optional database annotation table name or path to a CSV, TSV, or BED file specifying
+#'   genomic regions to filter reads by. Must include columns: \code{chrom},
+#'   \code{start}, \code{end}.
 #' @param min_length An integer specifying the the minimum read_length.
 #' @param min_CGs An integer specifying the minimum number of CG sites required for a read to be included in the summary.
+#' @param input_calls_table Deprecated. Use \code{input_table} instead.
+#' @param output_reads_table Deprecated. Use \code{output_table} instead.
 #'
-#' @return Invisibly returns the database object. The function also outputs a success message and the first few rows of the summarized `reads` table.
+#' @param resume,reuse,overwrite Resume read partitions, reuse validated outputs, or replace after success.
+#' @param read_buckets Optional read-hash bucket count per sample; NULL plans automatically.
+#' @return Invisibly returns the \code{"mod_db"} object with \code{current_table} set to
+#'   \code{output_table}. \code{last_result} is set to a tibble with columns
+#'   \code{sample_name} and \code{n} (row count per sample).
 #'
 #' @details
-#' The function connects to the provided DuckDB database, optionally filters reads based on the key table, and then summarizes the read data. It creates a temporary table for the filtered reads (if a key table is provided) and creates a summary table called `reads` with information on the total number of calls, the positions of the first and last CG sites, and counts for different types of calls (`m`, `h`, and `-`).
+#' A reusable Parquet layout groups complete sample/read identities into hash
+#' partitions. Each output partition and completion marker commit together.
+#' Optional half-open annotation membership is a semi-join, so overlapping regions
+#' do not duplicate call rows. num_sites counts unique chromosome/start anchors,
+#' while total_calls counts observations.
+#'
+#' One output row is one alignment block, keyed by \code{sample_name},
+#' \code{read_id}, \code{chrom} and, when the input has it, \code{flag}. A
+#' chimeric read's primary and supplementary alignments (or opposite-strand
+#' blocks on one chromosome) are summarized separately rather than averaged
+#' across unrelated loci. \code{alignment_chromosomes} still reports how many
+#' chromosomes the whole read touched, so multichromosome reads stay identifiable.
 #'
 #' @examples
-#' #Specify the path to the database
-#'  mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
-#'  region_bed = system.file("Islands_hg38_test.csv", package = "ModSeqR")
-#'  
-#'  # Summarize Reads
-#'  summarize_mod_reads(mod_db, region_bed)
+#' \dontrun{
+#' # Requires an existing database and annotation file.
+#' mod_db <- connect_mod_db("my_data.mod.db")
+#' region_bed <- "islands_hg38.bed"
+#'
+#' # Summarize Reads
+#' summarize_mod_reads(mod_db, regions_table = region_bed)
+#' disconnect_mod_db(mod_db)
+#' }
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbExecute dbExistsTable dbRemoveTable dbWriteTable
 #' @importFrom duckdb duckdb
@@ -33,89 +61,64 @@
 #' @export
 
 # Bucket Approach
-summarize_mod_reads <- function(mod_db,
-                                input_calls_table = "calls",
-                                output_reads_table = "reads",
-                                regions_table = NULL,
-                                min_length = 100,
-                                min_CGs = 5) 
-{
-  start_time <- Sys.time()
-  
-  # Open the database connection
+summarize_mod_reads <- function(
+  mod_db, input_table = "calls", output_table = "reads", regions_table = NULL,
+  min_length = 100, min_CGs = 5, input_calls_table = NULL, output_reads_table = NULL,
+  resume = TRUE, reuse = TRUE, overwrite = TRUE, read_buckets = NULL
+) {
+  if (!is.null(input_calls_table)) input_table <- input_calls_table
+  if (!is.null(output_reads_table)) output_table <- output_reads_table
+  min_CGs <- .window_integer(min_CGs, "min_CGs")
+  if (length(min_length) != 1 || !is.finite(min_length) || min_length < 0) stop("min_length must be nonnegative.")
   mod_db <- .modhelper_connectDB(mod_db)
-  dbExecute(mod_db$con, "PRAGMA max_temp_directory_size='100GiB';")
-  
-  # Optionally read and upload regions table if provided
-  if (!is.null(regions_table)) {
-    file_ext <- tools::file_ext(regions_table)
-    if (file_ext == "csv") {
-      annotation <- readr::read_csv(regions_table, show_col_types = FALSE)
-    } else if (file_ext %in% c("bed", "tsv")) {
-      annotation <- readr::read_tsv(regions_table, show_col_types = FALSE)
-    } else {
-      stop("Invalid regions table file type. Use CSV, TSV, or BED.")
+  con <- .get_con(mod_db)
+  annotation <- if (is.null(regions_table)) NULL else .mod_annotation(mod_db, regions_table)
+  deps <- c(input_table, annotation)
+  sig <- .window_signature(lapply(deps, function(x) .mod_input_signature(con, x)))
+  # "alignment_blocks" versions the output semantics so summaries written by the
+  # older read-level grouping are never reused as if they were block-level.
+  run <- .mod_start_run(mod_db, "reads", input_table, output_table, list(min_length, min_CGs, annotation, read_buckets, "alignment_blocks"),
+    resume, reuse, overwrite,
+    signature = sig
+  )
+  if (!run$reused) {
+    on.exit(.mod_fail_run(con, run), add = TRUE)
+    .mod_register_dependencies(con, run$run_id, deps)
+    groups <- .mod_read_layout(mod_db, input_table, read_buckets)
+    block_key <- c("sample_name", "read_id", "chrom", if ("flag" %in% DBI::dbListFields(con, input_table)) "flag")
+    block_sql <- paste(.mod_qi(con, block_key), collapse = ",")
+    for (i in seq_along(groups)) {
+      unit <- as.character(i)
+      if (.mod_job_done(con, run$run_id, unit)) next
+      predicate <- if (is.null(annotation)) "TRUE" else paste0("EXISTS (SELECT 1 FROM ", .mod_qi(con, annotation), " a WHERE c.chrom::VARCHAR=a.chrom::VARCHAR AND c.start>=a.start AND c.start<a.\"end\")")
+      # read_id is not a read on its own: it can be truncated (short_ids) and a
+      # chimeric read has several independent alignment blocks. Summarize each
+      # block; count the read's chromosomes separately so they stay visible.
+      query <- sprintf(
+        "WITH c AS (SELECT * FROM %s c WHERE %s),
+        n AS (SELECT sample_name,read_id,COUNT(DISTINCT chrom) AS alignment_chromosomes FROM c GROUP BY sample_name,read_id)
+        SELECT b.%s,n.alignment_chromosomes,b.* EXCLUDE (%s) FROM (
+        SELECT %s,COUNT(*) total_calls,COUNT(DISTINCT start) num_sites,MIN(start) first_cpg_pos,MAX(start)+1 last_cpg_pos,
+        MAX(read_length) read_length,COUNT(*) FILTER(WHERE call_code='-') c_counts,
+        COUNT(*) FILTER(WHERE call_code='m') m_counts,COUNT(*) FILTER(WHERE call_code='h') h_counts,
+        COUNT(*) FILTER(WHERE call_code IN ('m','h')) mh_counts,
+        AVG((call_code='m')::INTEGER) m_frac,AVG((call_code='h')::INTEGER) h_frac,
+        AVG((call_code IN ('m','h'))::INTEGER) mh_frac FROM c
+        GROUP BY %s HAVING COUNT(DISTINCT start) >= %s AND MAX(read_length)>=%s) b
+        JOIN n USING (sample_name,read_id)",
+        groups[[i]], predicate, paste(.mod_qi(con, block_key), collapse = ",b."), block_sql,
+        block_sql, block_sql, .window_num(min_CGs), .window_num(min_length)
+      )
+      DBI::dbWithTransaction(con, {
+        command <- if (DBI::dbExistsTable(con, run$result_table)) "INSERT INTO" else "CREATE TABLE"
+        DBI::dbExecute(con, paste(command, .mod_qi(con, run$result_table), if (command == "CREATE TABLE") "AS" else "", query))
+        .mod_job_finish(con, run$run_id, unit)
+      })
+      .mod_batch_completed(run$run_id, unit)
+      message("Read summaries: ", i, "/", length(groups), " partitions")
     }
-    
-    required_cols <- c("chrom", "start", "end")
-    if (!all(required_cols %in% colnames(annotation))) {
-      stop("Regions table must include columns: chrom, start, end")
-    }
-    
-    dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_regions_table;")
-    annotation <- annotation |> dplyr::mutate(bucket = floor(start / 10000))
-    DBI::dbWriteTable(mod_db$con, "temp_regions_table", annotation, temporary = TRUE)
+    if (!DBI::dbExistsTable(con, run$result_table)) stop("No source reads to summarize.")
+    .mod_publish(con, run)
   }
-  
-  cat("Summarizing Reads...\n")
-  
-  if (dbExistsTable(mod_db$con, output_reads_table))
-    dbRemoveTable(mod_db$con, output_reads_table)
-  
-  query <- glue::glue("
-    CREATE TABLE {output_reads_table} AS
-    SELECT
-        ANY_VALUE(c.sample_name) AS sample_name,
-        c.read_id,
-        ANY_VALUE(c.chrom) AS chrom,
-        COUNT(*) AS total_calls,
-        MIN(c.start) AS first_cpg_pos,
-        MAX(c.end) AS last_cpg_pos,
-        ANY_VALUE(c.read_length) AS read_length,
-        SUM(CASE WHEN c.call_code = '-' THEN 1 ELSE 0 END) AS c_counts,
-        SUM(CASE WHEN c.call_code = 'm' THEN 1 ELSE 0 END) AS m_counts,
-        SUM(CASE WHEN c.call_code = 'h' THEN 1 ELSE 0 END) AS h_counts,
-        SUM(CASE WHEN c.call_code IN ('m', 'h') THEN 1 ELSE 0 END) AS mh_counts,
-        SUM(CASE WHEN c.call_code = 'm' THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS m_frac,
-        SUM(CASE WHEN c.call_code = 'h' THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS h_frac,
-        SUM(CASE WHEN c.call_code IN ('m', 'h') THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS mh_frac
-    FROM {input_calls_table} c
-    {if (!is.null(regions_table))
-        \"JOIN temp_regions_table k
-        ON c.chrom = k.chrom
-        AND k.bucket = FLOOR(c.start / 10000)
-        AND c.start >= k.start
-        AND c.start <= k.end\" else \"\"}
-    GROUP BY c.read_id
-    HAVING total_calls >= {min_CGs}
-       AND read_length >= {min_length}")
-  
-  dbExecute(mod_db$con, query)
-  
-  cat("\n")
-  end_time <- Sys.time()
-  total_seconds <- as.numeric(end_time - start_time, units = "secs")
-  
-  if (total_seconds > 60) {
-    message("Reads table successfully created as ", output_reads_table, " in database!",
-            "\nTime elapsed: ", round(total_seconds / 60, 2), " minutes\n")
-  } else {
-    message("Reads table successfully created as ", output_reads_table, " in database!", 
-            "\nTime elapsed: ", round(total_seconds, 2), " seconds\n")
-  }
-  
-  print(head(dplyr::tbl(mod_db$con, output_reads_table)))
-  mod_db$current_table = output_reads_table
-  mod_db <- .modhelper_cleanup(mod_db)
-  invisible(mod_db)
+  .mod_result(mod_db, output_table)
 }

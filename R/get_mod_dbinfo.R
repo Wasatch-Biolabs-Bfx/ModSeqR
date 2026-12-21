@@ -1,22 +1,26 @@
 #' Get Database Statistics
 #'
-#' Prints out a summary of the mod database, including size, tables, and unique sample names.
+#' Prints a summary of the mod database, including file size, table names, and
+#' unique sample names.
 #'
-#' @param mod_db Path to the `.mod.db` file or a `mod_db` object.
-#' 
+#' @param mod_db A \code{"mod_db"} object or a character path to a \code{.mod.db} file.
+#'
+#' @return Invisibly returns a named list with elements \code{tables} (character
+#'   vector of table names), \code{sample_names} (character vector), and
+#'   \code{num_samples} (integer).
+#'
 #' @examples
-#'  # Specify the path to the database
-#'  mod_db <- system.file("my_data.mod.db", package = "MethylSeqR")
-#'  
-#'  # Get database statistics
-#'  get_mod_dbinfo(mod_db = mod_db)
+#' \dontrun{
+#' get_mod_dbinfo("my_data.mod.db")
 #'
-#' @return Invisibly returns a list of stats from the database.
-#' 
+#' # Capture stats programmatically
+#' info <- get_mod_dbinfo("my_data.mod.db")   # list(tables, sample_names, num_samples)
+#' }
+#'
 #' @importFrom DBI dbConnect dbDisconnect dbGetQuery dbListTables
 #' @importFrom duckdb duckdb
 #' @importFrom dplyr tbl distinct arrange collect pull
-#' 
+#'
 #' @export
 
 get_mod_dbinfo <- function(mod_db) 
@@ -44,18 +48,18 @@ get_mod_dbinfo <- function(mod_db)
   mod_db <- .modhelper_connectDB(mod_db)
   
   # Get DB size
-  size_df <- dbGetQuery(mod_db$con, "PRAGMA database_size")
+  size_df <- dbGetQuery(.get_con(mod_db), "PRAGMA database_size")
   size <- sum(size_df$total_blocks * size_df$block_size) / 1024 / 1024
   cat(sprintf("\nDatabase Size: %.2f MB\n", size))
   
   # What tables are in the database?
-  tables <- dbListTables(mod_db$con)
+  tables <- dbListTables(.get_con(mod_db))
   cat("\nTables in Database:\n")
   cat(paste(tables, collapse = "\n"), "\n")
   
   # Unique Sample Names (if "calls" table exists)
   if ("calls" %in% tables) {
-    sample_names <- tbl(mod_db$con, "calls") |>
+    sample_names <- tbl(.get_con(mod_db), "calls") |>
       distinct(sample_name) |>
       arrange(sample_name) |>
       collect() |>
@@ -76,7 +80,5 @@ get_mod_dbinfo <- function(mod_db)
     num_samples = length(sample_names)
   )
   
-  mod_db <- .modhelper_closeDB(mod_db)
-  return(invisible(mod_db))
-  
-  }
+  invisible(stats)
+}

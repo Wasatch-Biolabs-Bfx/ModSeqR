@@ -17,10 +17,10 @@ summarize_mod_regions(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  temp_dir = tempdir(),
-  threads = NULL,
-  memory_limit = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  use_cache = TRUE,
+  reuse = TRUE,
+  resume = TRUE
 )
 }
 \arguments{
@@ -28,11 +28,12 @@ summarize_mod_regions(
 A connection is opened via internal helpers and cleaned on return.}
 
 \item{input_table}{Source table containing call-level records (default \code{"calls"}).
-Must contain at least: \code{sample_name}, \code{chrom}, \code{start}, \code{end}, \code{call_code}.}
+Also accepts position counts with sample_name, chrom, start, num_calls and
+the selected modification count columns. Overlapping windows are not position inputs.}
 
 \item{output_table}{Destination table name (default \code{"regions"}).}
 
-\item{region_file}{BED/TSV/CSV path with columns \code{chrom}, \code{start}, \code{end}
+\item{region_file}{Database annotation table name or BED/TSV/CSV/Parquet path with columns \code{chrom}, \code{start}, \code{end}
 and optional \code{region_name}. If missing, \code{region_name} is synthesized as
 \code{"chrom_start_end"}.}
 
@@ -55,18 +56,16 @@ all samples present in \code{input_table} are processed.}
 \item{min_num_calls}{Minimum total calls required at the \emph{region} level to be written
 (default \code{1}). Regions below this threshold are skipped.}
 
-\item{batch_size}{Optional integer number of annotation regions to process per batch
-for each sample. If \code{NULL}, all regions are processed in one batch.}
+\item{batch_size}{Genomic span of annotation-start blocks; NULL uses configure_mod_resources(). Long annotations may span additional bases.}
 
-\item{temp_dir}{Directory for DuckDB temporary files (default \code{tempdir()}).}
+\item{overwrite}{Permit atomic replacement of an existing output after success.
+Previous data are retained under a versioned name. FALSE rejects replacement.}
 
-\item{threads}{Integer DuckDB thread count. If \code{NULL}, an internal heuristic
-(typically all-but-one core) is used.}
+\item{use_cache}{Reuse validated per-position counts for raw inputs, default TRUE.}
 
-\item{memory_limit}{DuckDB memory limit string (e.g. \code{"16384MB"}).
-If \code{NULL}, an internal heuristic (~80\% of RAM) is used.}
+\item{reuse}{Reuse a matching completed region summary after validation.}
 
-\item{overwrite}{If \code{TRUE} and \code{output_table} exists, it is dropped before writing.}
+\item{resume}{Resume committed sample/chromosome partitions after interruption.}
 }
 \value{
 (Invisibly) a \code{"mod_db"} object pointing to the same DB file with
@@ -77,6 +76,8 @@ If \code{NULL}, an internal heuristic (~80\% of RAM) is used.}
     \item for each label in \code{c(unmod_label, parsed(mod_code))}:
           \code{<label>_counts}, \code{<label>_frac}.
   }
+  \code{last_result} is set to a tibble with columns \code{sample_name} and \code{n}
+  (row count per sample in the output table).
 }
 \description{
 Aggregates call-level rows from \code{input_table} (typically \code{"calls"})
@@ -88,21 +89,11 @@ number of unique positions where modification could occur (rows), total calls, p
 fractions.
 }
 \details{
-The function:
-\enumerate{
-  \item Reads \code{region_file} (CSV/TSV/BED) and normalizes columns. If \code{region_name}
-        is absent, it is synthesized. Basic chromosome-prefix harmonization is performed when
-        DB positions and annotation disagree on presence of a \code{"chr"} prefix.
-  \item Configures DuckDB pragmas (\code{temp_directory}, \code{threads}, \code{memory_limit}).
-  \item Builds per-position counts (one row per \code{sample_name}, \code{chrom}, \code{start})
-        for the requested classes (\code{<label>_counts}, plus fractions later). Position
-        aggregation is computed chromosome-by-chromosome per sample to reduce peak
-        \code{GROUP BY} resource usage.
-  \item Joins positions to regions using the chosen \code{join} type and aggregates per region:
-        \code{num_sites}, \code{num_calls}, \code{<label>_counts}, and
-        \code{<label>_frac} = \code{<label>_counts / num_calls}.
-        Region processing can be split into annotation-sized batches via \code{batch_size}.
-}
+Annotations are read in SQL and normalized to half-open intervals. Exact duplicate
+regions are removed. Basic chromosome-prefix harmonization is preserved.
+Each sample and annotation-start block commits independently. Position caches are
+reused across windows and annotations, including unchanged samples after cohort additions.
+Counts are recomputed from inside-region positions, never summed from overlapping windows.
 }
 \section{How modification codes work}{
 
@@ -114,6 +105,21 @@ unmodified class is defined by \code{unmod_code} (default \code{"-"}), named
 using \code{unmod_label} (default \code{"c"} → \code{c_counts}, \code{c_frac}).
 }
 
+\section{Recovery and reuse}{
+
+Matching completed summaries are reused after input/output validation.
+Each sample/chromosome partition commits its rows and completion marker together.
+Repeat the same call after interruption to resume. Changed input or parameters
+require a new output name or resume=FALSE. See \code{\link{get_mod_run_status}}.
+}
+
+\section{Coordinates}{
+
+An anchored position contributes when annotation start <= position start
+and position start < annotation end (0-based half-open intervals).
+Position zero is included.
+}
+
 \examples{
 \dontrun{
 # Default m/h summary by regions
@@ -122,12 +128,12 @@ summarize_mod_regions(
   region_file = "islands_hg38.bed"
 )
 
-# Novel 'a' code and m+h combination, left join to keep empty regions
+# Novel 'a' code and m+h combination, annotation-preserving right join
 summarize_mod_regions(
-  mod_db      = "my_db.mod.db",
+  mod_db = "my_db.mod.db",
   region_file = "islands_hg38.csv",
-  mod_code    = c("a","m + h"),
-  join        = "left",
+  mod_code = c("a", "m + h"),
+  join = "right",
   min_num_calls = 10
 )
 }

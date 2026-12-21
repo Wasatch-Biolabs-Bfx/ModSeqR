@@ -6,54 +6,77 @@
 \usage{
 calc_mod_diff(
   mod_db,
-  call_type = "positions",
+  input_table = "positions",
   output_table = NULL,
   cases,
   controls,
   mod_type = "mh",
   calc_type = NULL,
-  temp_dir = tempdir(),
-  threads = NULL,
-  memory_limit = NULL,
   min_sites = NULL,
+  min_samples = NULL,
   min_cov_sample = NULL,
   min_cov_group = NULL,
-  overwrite = TRUE
+  n_cores = 1L,
+  overwrite = TRUE,
+  call_type = NULL,
+  loci_per_batch = NULL,
+  resume = TRUE,
+  metadata = NULL,
+  design = ~exp_group,
+  contrast = "exp_groupcase",
+  subject = NULL,
+  subject_effect = c("fixed", "random"),
+  covariates = NULL,
+  sample_meta = NULL,
+  eb_df_prior = 10
 )
 }
 \arguments{
 \item{mod_db}{A list containing the database file path. This should be a valid "mod_db" class object.}
 
-\item{call_type}{A string representing the name of the table in the database from which to pull the data. 
-Default is "positions".}
+\item{input_table}{A string representing the name of the table in the database from which to pull
+the data. Default is \code{"positions"}. Required columns: \code{sample_name}, \code{chrom},
+\code{start}, \code{end}.}
 
-\item{output_table}{Destination table name for results. If NULL, defaults to paste0("mod_diff_", call_type).}
+\item{output_table}{Destination table name for results. If NULL, defaults to \code{paste0("mod_diff_", input_table)}.}
 
 \item{cases}{A character vector containing the sample names for the case group.}
 
 \item{controls}{A character vector containing the sample names for the control group.}
 
-\item{mod_type}{A string indicating the type of modification to analyze. 
+\item{mod_type}{A string indicating the type of modification to analyze.
 Default is "mh" for methylation/hydroxymethylation. Other codes include
   "a" for 6mA, "17596" for inosine, and "17802" for pseudouridine.
   Bare numeric codes are automatically prefixed with "m_".}
 
 \item{calc_type}{A string specifying the statistical method to use.
-Options: "wilcox", "beta_bin", "fast_fisher", "r_fisher", "log_reg".
-Default is NULL, in which case:
-\itemize{
-  \item "wilcox" if both groups have >= 5 samples
-  \item "beta_bin" if both groups have >= 2 samples (accounts for overdispersion)
-  \item "fast_fisher" if either group has only 1 sample
-}}
+  Options: \code{"wilcox"}, \code{"beta_bin"}, \code{"fast_fisher"}, \code{"r_fisher"},
+  \code{"log_reg"}, \code{"welch_t"}, \code{"prop_z"}, \code{"quasi_bin"},
+  \code{"eb_beta_bin"}.
+  Default is \code{NULL}, in which case:
+  \itemize{
+    \item \code{"wilcox"} if both groups have >= 5 samples
+    \item \code{"fast_fisher"} if either group has fewer than 5 samples
+  }
+  \strong{Fully in DuckDB} (closed form, no R, ignore \code{n_cores}):
+  \code{"wilcox"} (rank-sum), \code{"welch_t"} (per-sample Welch t-test),
+  \code{"prop_z"} (pooled two-proportion z / chi-square), and \code{"quasi_bin"}
+  (overdispersion-corrected proportion test that approximates \code{beta_bin}).
+  \strong{R-backed} (per-locus statistics in R, processed one chromosome at a
+  time and optionally parallelised with \code{n_cores}): \code{"fast_fisher"},
+  \code{"r_fisher"}, \code{"log_reg"}, \code{"beta_bin"}
+  (beta-binomial likelihood-ratio test), and \code{"eb_beta_bin"}
+  (empirical-Bayes beta-binomial). Numerical input is bounded by
+  loci_per_batch and cohort size.
 
-\item{temp_dir}{Directory for DuckDB temporary files (default \code{tempdir()}).}
-
-\item{threads}{Integer DuckDB thread count. If \code{NULL}, an internal heuristic
-(typically all-but-one core) is used.}
-
-\item{memory_limit}{DuckDB memory limit string (e.g. \code{"16384MB"}).
-If \code{NULL}, an internal heuristic (~80\% of RAM) is used.}
+  \code{"eb_beta_bin"} is a \strong{hybrid}: the per-locus dispersion is estimated
+  by method-of-moments, shrunk toward the genome-wide median (empirical Bayes), and
+  computed entirely in DuckDB SQL; the likelihood-ratio test then runs a
+  logit-link beta-binomial GLM per locus in R with the dispersion \emph{held fixed}
+  at the shrunk value (only the mean coefficients are optimised). This stabilises
+  small-sample inference relative to \code{"quasi_bin"} (noisy dispersion floored at
+  1) and \code{"beta_bin"} (dispersion estimated freely per locus), and supports
+  covariate adjustment via \code{covariates} / \code{sample_meta}.}
 
 \item{min_sites}{Minimum number of distinct modification sites (e.g., CpGs)
 required per sample within a window. Windows where any sample has fewer
@@ -61,6 +84,13 @@ than this many sites with calls are dropped before testing. This filters
 out windows with poor breadth of coverage. Only applies when the input
 table contains a \code{num_sites} column (i.e., windows).
 Default is \code{NULL} (no filtering).}
+
+\item{min_samples}{Minimum number of covered samples required in \strong{each}
+group (case and control) at a locus for it to be tested. Loci below this are
+dropped \emph{before} BH correction so they do not inflate the multiple-testing
+denominator. Loci where either group has no covered samples are always removed
+(the test is undefined there) regardless of this setting. Default is
+\code{NULL}, which applies only the always-on empty-group removal (min 1 per group).}
 
 \item{min_cov_sample}{Minimum average coverage per modification site,
 estimated as \code{num_calls / num_sites}, required for each INDIVIDUAL
@@ -77,31 +107,97 @@ the entire window is dropped (all samples, both groups). Only applies
 when the input table contains both \code{num_calls} and \code{num_sites}
 columns. Default is \code{NULL} (no filtering).}
 
-\item{overwrite}{If TRUE and output_table exists, it is dropped before writing.}
+\item{n_cores}{Number of PSOCK workers for R-backed tests, default 1.
+Workers process separate chromosomes in bounded locus batches and return
+Parquet paths. The configured engine memory allowance is shared between
+parent and workers. Ignored by SQL methods.}
+
+\item{overwrite}{Replace an existing output only after all tests and global
+correction succeed. FALSE rejects an existing output.}
+
+\item{call_type}{Deprecated. Use input_table instead.}
+
+\item{loci_per_batch}{Maximum complete loci per numerical batch. NULL (default)
+plans batches from the R memory allowance, method and observed rows per locus.
+The effective size is also capped at approximately 250000 sample-locus rows
+for input with one row per sample/locus. One locus is never split by sample.}
+
+\item{resume}{Resume a matching interrupted run. Changed inputs or parameters
+require a new output name or resume=FALSE. Recovery data live beside the database.}
+
+\item{metadata}{Optional sample metadata for covariate/subject models; see calc_mod_model().}
+
+\item{design}{One-sided fixed-effect formula; default ~exp_group.}
+
+\item{contrast}{Coefficient name or named numeric contrast for design-aware models.}
+
+\item{subject}{Optional metadata column identifying subjects.}
+
+\item{subject_effect}{Fixed subject effects or random intercepts.}
+
+\item{covariates}{Character vector of covariate column names to adjust for in the
+\code{"eb_beta_bin"} GLM (e.g. \code{"age"}). The full model is
+intercept + group + covariates and the null drops the group term. Values are
+taken from \code{sample_meta} and coerced to numeric. Default \code{NULL}
+(group-only test). Only valid with \code{calc_type = "eb_beta_bin"}.}
+
+\item{sample_meta}{Data frame with a \code{sample_name} column plus one column per
+entry in \code{covariates}, giving per-sample covariate values. Required when
+\code{covariates} is supplied. Default \code{NULL}.}
+
+\item{eb_df_prior}{Prior weight (pseudo-sample count) for the empirical-Bayes
+dispersion shrinkage in \code{"eb_beta_bin"}:
+\eqn{\tilde\rho = (\hat\rho\, s + \rho_{prior}\, d_0)/(s + d_0)} with
+\eqn{d_0 = } \code{eb_df_prior}. Larger values shrink harder toward the
+genome-wide median. Default \code{10}.}
 }
 \value{
-A list containing the updated "mod_db" object with the latest tables in the database, including "meth_diff".
+Invisibly returns the updated \code{"mod_db"} object with \code{current_table} set to
+  the output table name and \code{last_result} set to a data frame preview (head) of the result
+  table. Retrieve the preview with \code{get_mod_result(mod_db)}; retrieve the full table with
+  \code{get_mod_table(mod_db, mod_db\$current_table)}.
 }
 \description{
-This function calculates differential methylation between specified case and control groups using various statistical methods. 
+This function calculates differential methylation between specified case and control groups using various statistical methods.
 The results are stored in a DuckDB database for further analysis.
 }
 \details{
-The function connects to the specified DuckDB database and retrieves methylation data from the specified call type table. 
-It summarizes the data for cases and controls, calculates p-values based on the specified method, and stores the results in the 
-"meth_diff" table. Resource pragmas (\code{temp_directory}, \code{threads},
-\code{memory_limit}) are set via internal heuristics unless overridden.
+Samples are validated using SQL DISTINCT. A chromosome input is staged and
+clustered once on disk before processing bounded complete-locus batches.
+SQL methods write directly to the database; R-backed methods collect only a
+batch. Chromosome staging, sorting and global BH correction may spill under
+the connection memory limit. R buffers and worker overhead are additional
+memory consumers. Committed locus batches survive interruption. Parallel workers
+retain input Parquet and worker databases beside the main database until success.
+Restart reconstructs staging for unfinished genomic blocks but skips completed fits.
+Global correction commits as a separate phase before atomic publication.
+
+The log_reg method computes the binomial likelihood-ratio test directly from
+grouped counts for an intercept-plus-group model, without iterative GLM fits.
+With no design metadata it models neither covariates nor biological overdispersion.
+Metadata, a non-default design, subjects or calc_type='ebayes' dispatch to
+calc_mod_model(), whose covariate models use Wald contrasts and whose empirical-Bayes
+mode moderates Gaussian log-odds variances. Both paths use the bounded worker scheduler.
+The beta_bin method fits complete locus batches in C++ using analytical
+derivatives and R's L-BFGS-B optimizer. Its fit_status is ok, boundary, constant,
+invalid_counts, missing_group, nonconverged or non_nested. Failed fits have
+missing p-values; constant loci have p=1 and undefined dispersion.
+Bounds remain mu in [1e-12, 1-1e-12] and phi in [1e-6, 1-1e-6].
+
+BH correction is performed globally, after the batches have been combined.
 }
 \examples{
 \dontrun{
 # Specify the path to the database
- mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
- 
- # Get methylation statistics for the 'positions' call type without plotting
- calc_mod_diff(mod_db = mod_db, 
-               call_type = "positions",
-               cases = c("Blood1_chr21", "Blood2_chr21", "Blood3_chr21"),
-               controls = c("Sperm1_chr21", "Sperm2_chr21", "Sperm3_chr21")))
+mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
+
+# Get methylation statistics for the 'positions' input table without plotting
+calc_mod_diff(
+  mod_db = mod_db,
+  input_table = "positions",
+  cases = c("Blood1_chr21", "Blood2_chr21", "Blood3_chr21"),
+  controls = c("Sperm1_chr21", "Sperm2_chr21", "Sperm3_chr21")
+)
 }
-               
+
 }

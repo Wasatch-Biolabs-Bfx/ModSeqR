@@ -1,0 +1,98 @@
+ModSeqR v 2.0.0.9000
+Created by Wasatch Biolabs
+Research & Clinical Nanopore Sequencing
+www.wasatchbiolabs.com
+
+This package is licensed for personal
+and internal research use only.
+See the LICENSE file or visit
+https://github.com/Wasatch-Biolabs-Bfx/ModSeqR/blob/main/LICENSE.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpfbQk9s/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+  Differential tests: chr1, 500 loci complete
+Empirical Bayes versus limma: max absolute p-value error = 3.108624e-15
+Estimated prior df = 3.467287 ; variance = 0.6427948
+glmmTMB version: 1.1.14 ; TMB: 1.9.21
+  Differential tests: chr1, 6 loci complete
+  Differential tests: chr2, 6 loci complete
+Statistical input: chr1, block 0 ready
+Statistical input: chr2, block 0 ready
+starting worker pid=68964 on localhost:11183 at 16:29:34.358
+starting worker pid=68965 on localhost:11183 at 16:29:34.358
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpTs8kWH/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpNaOE6x/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+  Differential tests: chr2, 6 loci complete
+  Differential tests: chr1, 6 loci complete
+starting worker pid=69030 on localhost:11183 at 16:29:35.803
+starting worker pid=69031 on localhost:11183 at 16:29:35.809
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpNTETin/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpzQZry9/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+PARALLEL MODEL RECOVERY MATCH: binomial
+  Differential tests: chr1, 6 loci complete
+  Differential tests: chr2, 6 loci complete
+Statistical input: chr1, block 0 ready
+Statistical input: chr2, block 0 ready
+starting worker pid=69070 on localhost:11183 at 16:29:37.535
+starting worker pid=69069 on localhost:11183 at 16:29:37.535
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmppFmbMi/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpvUb5Gl/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+  Differential tests: chr2, 6 loci complete
+  Differential tests: chr1, 6 loci complete
+starting worker pid=69108 on localhost:11183 at 16:29:39.487
+starting worker pid=69109 on localhost:11183 at 16:29:39.487
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpwIC4cr/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpD74oe5/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+PARALLEL MODEL RECOVERY MATCH: betabinomial
+  Differential tests: chr1, 6 loci complete
+  Differential tests: chr2, 6 loci complete
+Statistical input: chr1, block 0 ready
+Statistical input: chr2, block 0 ready
+starting worker pid=69143 on localhost:11183 at 16:29:40.959
+starting worker pid=69142 on localhost:11183 at 16:29:40.959
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpjsKUEK/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpcY97pS/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+  Differential tests: chr1, 6 loci complete
+  Differential tests: chr2, 6 loci complete
+starting worker pid=69179 on localhost:11183 at 16:29:42.243
+starting worker pid=69180 on localhost:11183 at 16:29:42.244
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpiIA8MX/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+duckdb is keeping downloaded extensions in a temporary directory:
+ℹ /var/folders/3m/1zytj1wj41l826bbch9057yw0000gq/T//RtmpvTfaXW/duckdb/extensions
+This is removed when the R session ends, so extensions are re-downloaded each session.
+ℹ To keep them, point `options(duckdb.extension_directory =)` or the `DUCKDB_EXTENSION_DIRECTORY` environment variable at a permanent path.
+PARALLEL MODEL RECOVERY MATCH: ebayes

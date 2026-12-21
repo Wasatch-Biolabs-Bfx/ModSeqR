@@ -2,19 +2,20 @@
 # Helpers
 # -------------------------------------------------------------
 
-# Auto-detect resource caps: all-but-one cores and ~80% of RAM
-.auto_duckdb_resource_caps <- function(memory_fraction = 0.80) {
+# Auto-detect resource caps: up to four cores and ~50% of RAM
+.auto_duckdb_resource_caps <- function(memory_fraction = 0.50) {
   cores <- tryCatch(parallel::detectCores(), error = function(e) 2)
-  threads <- max(1, cores - 1)
+  if (length(cores) != 1L || !is.finite(cores) || cores < 1) cores <- 2L
+  threads <- min(4L, max(1L, cores - 1L))
   
   total_bytes <- NA_real_
   sysname <- Sys.info()[["sysname"]]
   if (file.exists("/proc/meminfo")) {
     ln <- tryCatch(readLines("/proc/meminfo"), error = function(e) "")
     mt <- sub(".*MemTotal:\\s*([0-9]+) kB.*", "\\1", grep("^MemTotal:", ln, value = TRUE))
-    if (nzchar(mt)) total_bytes <- as.numeric(mt) * 1024
+    if (length(mt) == 1L && nzchar(mt)) total_bytes <- as.numeric(mt) * 1024
   } else if (identical(sysname, "Darwin")) {
-    out <- suppressWarnings(system("sysctl -n hw.memsize", intern = TRUE))
+    out <- suppressWarnings(system("sysctl -n hw.memsize", intern = TRUE, ignore.stderr = TRUE))
     if (length(out)) total_bytes <- as.numeric(out)
   } else if (.Platform$OS.type == "windows") {
     out <- suppressWarnings(system("wmic computersystem get TotalPhysicalMemory /value", intern = TRUE))

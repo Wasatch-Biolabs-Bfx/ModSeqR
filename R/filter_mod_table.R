@@ -10,14 +10,19 @@
 #' @param ... Filtering expressions (e.g., `score > 0.5`, `gene_id == "abc"`). These are unquoted expressions
 #'   passed directly to `dplyr::filter()`.
 #'
-#' @return Invisibly returns the path to the DuckDB file (invisibly).
+#' @param resume,reuse,overwrite Resume blocks, reuse validated outputs, or atomically replace an existing result.
+#' @return Invisibly returns the updated \code{"mod_db"} object. \code{last_result} is set to a
+#'   tibble with columns \code{sample_name} and \code{n} (row count per sample) if the output
+#'   table contains a \code{sample_name} column, otherwise a single integer row count.
 #'
 #' @examples
 #' \dontrun{
-#' filter_mod_table(mod_db = train_db, 
-#' input_table = "collapsed_windows", 
-#' output_table = "collapsed_windows",
-#' !(chrom %in% c("chrX", "chrY")))
+#' filter_mod_table(
+#'   mod_db = train_db,
+#'   input_table = "collapsed_windows",
+#'   output_table = "collapsed_windows",
+#'   !(chrom %in% c("chrX", "chrY"))
+#' )
 #' }
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbExecute
@@ -25,46 +30,14 @@
 #' @importFrom dplyr tbl filter
 #' @importFrom dbplyr sql_render
 #' @importFrom rlang enquos
-#' 
+#'
 #' @export
 
-filter_mod_table <- function(mod_db, input_table, output_table, ...) {
-  start_time <- Sys.time()
-  
-  if (missing(output_table)) {
-    stop("Please specify an output_table name.")
-  }
-  
-  # Capture filter conditions
-  conditions <- enquos(...)
-  
-  # Connect to DuckDB
+filter_mod_table <- function(mod_db, input_table, output_table, ..., resume = TRUE, reuse = TRUE, overwrite = TRUE) {
+  if (missing(output_table)) stop("Please specify an output_table name.")
   mod_db <- .modhelper_connectDB(mod_db)
-  
-  # Create a lazy DuckDB table
-  tbl_expr <- tbl(mod_db$con, input_table)
-  # Apply filters lazily via dbplyr (this generates SQL, not local evaluation)
-  filtered_expr <- tryCatch({
-    filter(tbl_expr, !!!conditions)
-  }, error = function(e) {
-    stop("Error in filter conditions: ", e$message)
-  })
-  
-  # Render SQL
-  sql_query <- sql_render(filtered_expr) |> as.character()
-  
-  # Use a temp table to stage results
-  temp_table <- paste0("tmp_", input_table, "_", as.integer(Sys.time()))
-  dbExecute(mod_db$con, sprintf("CREATE TEMP TABLE %s AS %s", temp_table, sql_query))
-  
-  # Write to output_table
-  dbExecute(mod_db$con, sprintf("CREATE OR REPLACE TABLE %s AS SELECT * FROM %s", output_table, temp_table))
-  
-  cat("\n")
-  end_time <- Sys.time()
-  
-  message("Filter complete! Time elapsed: ", end_time - start_time, "\n")
-  
-  mod_db <- .modhelper_cleanup(mod_db)
-  invisible(mod_db)
+  expression <- dplyr::filter(dplyr::tbl(.get_con(mod_db), input_table), !!!rlang::enquos(...))
+  .mod_query(mod_db, input_table, output_table, as.character(dbplyr::sql_render(expression)),
+    kind = "filter", resume = resume, reuse = reuse, overwrite = overwrite
+  )
 }

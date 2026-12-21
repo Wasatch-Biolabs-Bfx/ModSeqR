@@ -1,9 +1,3 @@
-.modhelper_cleanup <- function(mod_db)
-{
-  # purge extra tables, update table list, and then close the connection
-  mod_db$con <- .modhelper_purgeTables(mod_db$con)  # Purge tables FIRST
-  dbExecute(mod_db$con, "VACUUM;")  # <-- Ensure space is reclaimed\
-  mod_db <- .modhelper_closeDB(mod_db)     # Close DB LAST 
-  
-  invisible(mod_db)
-}
+# Each operation owns its staging cleanup. Never delete user tables based on
+# a name prefix, and do not treat VACUUM as a process-memory release operation.
+.modhelper_cleanup <- function(mod_db) invisible(mod_db)

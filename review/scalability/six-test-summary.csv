@@ -1,0 +1,90 @@
+"file","context","test","nb","failed","skipped","error","warning","user","system","real","passed"
+"test-calc_mod_diff_v13.R","calc_mod_diff_v13","in-DB welch_t / prop_z / quasi_bin produce valid p-values and columns",12,0,FALSE,FALSE,0,1.627,0.099,1.819,12
+"test-calc_mod_diff_v13.R","calc_mod_diff_v13","quasi_bin reports overdispersion >= 1",2,0,FALSE,FALSE,0,0.514,0.025,0.545,2
+"test-calc_mod_diff_v13.R","calc_mod_diff_v13","prop_z matches R chisq.test on pooled counts",1,0,FALSE,FALSE,0,0.44,0.022,0.439,1
+"test-calc_mod_diff_v13.R","calc_mod_diff_v13","parallel path == serial for beta_bin and fast_fisher",6,0,FALSE,FALSE,0,1.545,0.092,4.322,6
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff fast_fisher produces correct table structure and directions",9,0,FALSE,FALSE,0,0.249,0.015,0.257,9
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff r_fisher p-value ranks agree with fast_fisher",1,0,FALSE,FALSE,0,0.494,0.02,0.5,1
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff wilcox runs fully in SQL and produces correct output",4,0,FALSE,FALSE,0,0.261,0.018,0.308,4
+"test-calc_mod_diff.R","calc_mod_diff","wilcox SQL p-values match R normal approximation (exact=FALSE, correct=TRUE)",2,0,FALSE,FALSE,0,0.0590000000000002,0.01,0.0599999999999987,2
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff beta_bin produces valid p-values and correct directions",3,0,FALSE,FALSE,0,0.263999999999999,0.014,0.272,3
+"test-calc_mod_diff.R","calc_mod_diff","beta_bin (single slice) prunes unneeded columns and returns one row per locus",3,0,FALSE,FALSE,0,0.048,0.00900000000000001,0.0549999999999997,3
+"test-calc_mod_diff.R","calc_mod_diff","fast_fisher streams per chromosome and matches a direct Fisher computation",3,0,FALSE,FALSE,0,0.426,0.019,0.426,3
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff log_reg produces valid output",4,0,FALSE,FALSE,0,0.264,0.016,0.314,4
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff renames mod_ columns to the requested mod_type prefix",2,0,FALSE,FALSE,0,0.254,0.015,0.260999999999999,2
+"test-calc_mod_diff.R","calc_mod_diff","calc_mod_diff errors clearly for missing table or unknown sample names",3,0,FALSE,FALSE,0,0.13,0.00900000000000001,0.139000000000001,3
+"test-calc_mod_diff.R","calc_mod_diff","BH adjustment handles all-equal p-values without error",2,0,FALSE,FALSE,0,0.260000000000001,0.015,0.268000000000001,2
+"test-collapse_mod_windows.R","collapse_mod_windows","collapse_mod_windows merges adjacent significant windows",5,0,FALSE,FALSE,0,0.0949999999999998,0.014,0.104000000000001,5
+"test-collapse_mod_windows.R","collapse_mod_windows","collapse_mod_windows separates windows of opposite meth_diff direction",1,0,FALSE,FALSE,0,0.119,0.013,0.173,1
+"test-collapse_mod_windows.R","collapse_mod_windows","collapse_mod_windows respects min_diff filter",2,0,FALSE,FALSE,0,0.0910000000000011,0.013,0.0990000000000002,2
+"test-collapse_mod_windows.R","collapse_mod_windows","collapse_mod_windows errors when input table is missing",1,0,FALSE,FALSE,0,0.016,0.00800000000000001,0.0240000000000009,1
+"test-collapse_mod_windows.R","collapse_mod_windows","collapse_mod_windows sets current_table and last_result",2,0,FALSE,FALSE,0,0.107000000000001,0.014,0.249000000000001,2
+"test-compiled-statistics.R","compiled-statistics","direct binomial LRT matches GLMs and retains boundary behavior",44,0,FALSE,FALSE,0,0.135,0.0269999999999999,0.529000000000002,44
+"test-compiled-statistics.R","compiled-statistics","compiled beta-binomial likelihood and analytical derivatives match independent R calculations",8,0,FALSE,FALSE,0,0.0150000000000006,0.004,0.0179999999999989,8
+"test-compiled-statistics.R","compiled-statistics","compiled beta-binomial fits agree with the R reference on varied replicated loci",120,0,FALSE,FALSE,0,0.279,0.045,0.329000000000001,120
+"test-compiled-statistics.R","compiled-statistics","native batches mark invalid, missing, constant and unconverged loci",14,0,FALSE,FALSE,0,0.020999999999999,0.005,0.0280000000000005,14
+"test-compiled-statistics.R","compiled-statistics","logistic SQL aggregation collects only per-locus summaries",2,0,FALSE,FALSE,0,0.0399999999999991,0.011,0.0500000000000007,2
+"test-compiled-statistics.R","compiled-statistics","a nearly null fit agrees with a tightly converged independent optimizer",1,0,FALSE,FALSE,0,0.0380000000000003,0.001,0.0400000000000009,1
+"test-connect_mod_db.R","connect_mod_db","connect_mod_db() returns a mod_db with an open connection",4,0,FALSE,FALSE,0,0.0339999999999989,0.018,0.0700000000000003,4
+"test-connect_mod_db.R","connect_mod_db","connect_mod_db() appends .mod.db when suffix is missing",1,0,FALSE,FALSE,0,0.0240000000000009,0.017,0.0609999999999999,1
+"test-connect_mod_db.R","connect_mod_db","connect_mod_db() errors when the file does not exist",1,0,FALSE,FALSE,0,0.00300000000000011,0,0.00300000000000011,1
+"test-connect_mod_db.R","connect_mod_db","connect_mod_db() errors on duplicate live connection",1,0,FALSE,FALSE,0,0.0190000000000001,0.0179999999999999,0.0579999999999998,1
+"test-connect_mod_db.R","connect_mod_db","connect_mod_db() succeeds after disconnect_mod_db()",1,0,FALSE,FALSE,0,0.0250000000000004,0.025,0.0899999999999999,1
+"test-connect_mod_db.R","connect_mod_db","disconnect_mod_db() closes the connection and clears the registry",3,0,FALSE,FALSE,0,0.0190000000000001,0.017,0.0560000000000009,3
+"test-connect_mod_db.R","connect_mod_db","disconnect_mod_db() is a no-op on an already-closed connection",1,0,FALSE,FALSE,0,0.0169999999999995,0.017,0.0679999999999996,1
+"test-connect_mod_db.R","connect_mod_db",".modhelper_connectDB() opens lazily on a disconnected skeleton",2,0,FALSE,FALSE,0,0.0179999999999989,0.017,0.0680000000000014,2
+"test-connect_mod_db.R","connect_mod_db",".modhelper_connectDB() reuses an existing live connection",1,0,FALSE,FALSE,0,0.0170000000000012,0.016,0.0709999999999997,1
+"test-connect_mod_db.R","connect_mod_db",".modhelper_connectDB() errors when given a bare string",1,0,FALSE,FALSE,0,0.00200000000000067,0,0.00300000000000011,1
+"test-connect_mod_db.R","connect_mod_db","make_mod_db() returns a disconnected mod_db with correct slots",6,0,FALSE,FALSE,0,0.0969999999999995,0.016,0.161,6
+"test-connect_mod_db.R","connect_mod_db","a 3-step pipe opens exactly one connection (registry stays size 1)",1,0,FALSE,FALSE,0,0.043000000000001,0.0239999999999999,0.109999999999999,1
+"test-filter_mod_table.R","filter_mod_table","filter_mod_table keeps only rows matching the filter expression",2,0,FALSE,FALSE,0,0.097999999999999,0.014,0.157,2
+"test-filter_mod_table.R","filter_mod_table","filter_mod_table can overwrite the input table in-place",2,0,FALSE,FALSE,0,0.107000000000001,0.014,0.117000000000001,2
+"test-filter_mod_table.R","filter_mod_table","filter_mod_table errors when output_table is missing",1,0,FALSE,FALSE,0,0.00999999999999979,0.00900000000000001,0.0180000000000007,1
+"test-filter_mod_table.R","filter_mod_table","filter_mod_table sets last_result to row counts per sample when sample_name present",4,0,FALSE,FALSE,0,0.0899999999999999,0.013,0.0999999999999996,4
+"test-scalability-foundation.R","scalability-foundation","window counts match half-open references for arbitrary grids and batches",15,0,FALSE,FALSE,0,4.319,0.143,4.726,15
+"test-scalability-foundation.R","scalability-foundation","window restart survives reconnect, keeps previous output and skips completed batches",8,0,FALSE,FALSE,0,0.622999999999999,0.0449999999999999,0.804000000000002,8
+"test-scalability-foundation.R","scalability-foundation","an interrupted batch rolls back its data and input changes prevent resume",3,0,FALSE,FALSE,0,0.334999999999999,0.03,0.469000000000001,3
+"test-scalability-foundation.R","scalability-foundation","sparse gaps are skipped and position-count input agrees with raw calls",3,0,FALSE,FALSE,0,0.404,0.0309999999999999,0.493000000000002,3
+"test-scalability-foundation.R","scalability-foundation","statistical batches retain complete loci and SQL tests do not collect results",17,0,FALSE,FALSE,0,5.075,0.0950000000000002,5.64,17
+"test-scalability-foundation.R","scalability-foundation","logistic LRT agrees with R on valid replicated observations",1,0,FALSE,FALSE,0,0.00199999999999889,0,0.00399999999999778,1
+"test-scalability-foundation.R","scalability-foundation","connection registry permits GC and old finalizers cannot remove a new owner",3,0,FALSE,FALSE,0,0.282999999999998,0.0329999999999999,0.407,3
+"test-scalability-foundation.R","scalability-foundation","resource parsing and absent CPU information have safe defaults",4,0,FALSE,FALSE,0,0.00700000000000145,0.002,0.0330000000000013,4
+"test-scalability-foundation.R","scalability-foundation","CH3 import maps full paths once and supports files without read positions",5,0,FALSE,FALSE,0,0.189,0.0309999999999999,0.303000000000001,5
+"test-scalability-foundation.R","scalability-foundation","analysis wrapper honors custom input/output names without mandatory full export",3,0,FALSE,FALSE,0,0.279,0.022,0.384,3
+"test-scalability-foundation.R","scalability-foundation","a failed differential replacement preserves prior output and custom temp names",4,0,FALSE,FALSE,0,0.361000000000001,0.0230000000000001,0.433,4
+"test-six-discovery-export.R","six-discovery-export","adaptive regions split reversals and use independent region counts",7,0,FALSE,FALSE,0,0.695,0.0329999999999999,0.814,7
+"test-six-discovery-export.R","six-discovery-export","partitioned exports resume and preserve prior output",6,0,FALSE,FALSE,0,0.396000000000001,0.042,0.513000000000002,6
+"test-six-discovery-export.R","six-discovery-export","an unchanged first partition cannot falsely publish a partial replacement",5,0,FALSE,FALSE,0,0.425000000000001,0.0410000000000001,0.559000000000001,5
+"test-six-execution.R","six-execution","read partitions and voting ignore outside CpGs and deduplicate overlapping regions",5,0,FALSE,FALSE,0,0.503,0.046,0.634,5
+"test-six-execution.R","six-execution","projected collection and iteration use bounded R buffers",6,0,FALSE,FALSE,0,0.142999999999997,0.0369999999999999,0.316000000000003,6
+"test-six-execution.R","six-execution","global filter expressions keep their full-input meaning without repeated scans",2,0,FALSE,FALSE,0,0.188000000000002,0.0370000000000001,0.280000000000001,2
+"test-six-execution.R","six-execution","numeric chromosome annotations retain prefix harmonization",2,0,FALSE,FALSE,0,0.323999999999998,0.044,0.434999999999999,2
+"test-six-models.R","six-models","covariate contrasts match reference GLMs and beta-binomial models",5,0,FALSE,FALSE,0,1.078,0.06,1.237,5
+"test-six-models.R","six-models","empirical Bayes uses one prior independent of fit batch boundaries",4,0,FALSE,FALSE,0,0.687000000000001,0.0290000000000001,0.817,4
+"test-six-models.R","six-models","paired and repeated-subject contrasts match reference models",3,0,FALSE,FALSE,0,0.502000000000002,0.0249999999999999,0.611000000000004,3
+"test-six-models.R","six-models","variance moderation resumes after a committed second-pass batch",3,0,FALSE,FALSE,0,0.405000000000001,0.0229999999999999,0.467000000000006,3
+"test-six-models.R","six-models","sample coverage filters do not split loci by coverage value",6,0,FALSE,FALSE,0,1.255,0.034,1.43,6
+"test-six-qc.R","six-qc","all-locus moments reproduce correlation and PCA and resume",6,0,FALSE,FALSE,0,0.253999999999998,0.038,0.378,6
+"test-six-qc.R","six-qc","all-locus state resumes committed blocks without double counting",4,0,FALSE,FALSE,0,0.182000000000002,0.0210000000000001,0.243000000000002,4
+"test-six-resources.R","six-resources","genomic preparation blocks preserve windows and position counts",3,0,FALSE,FALSE,0,0.539000000000001,0.0599999999999998,0.743000000000002,3
+"test-six-resources.R","six-resources","BH sorts narrow unique p-values and preserves nulls and ties",2,0,FALSE,FALSE,0,0.0300000000000011,0.0089999999999999,0.0390000000000015,2
+"test-six-resources.R","six-resources","engine allocations are shared and total-memory feedback is explicit",2,0,FALSE,FALSE,0,0.036999999999999,0.0330000000000001,0.150999999999996,2
+"test-six-storage.R","six-storage","external projects add samples, reuse caches and relocate",5,0,FALSE,FALSE,0,0.451,0.0660000000000001,0.663000000000004,5
+"test-six-storage.R","six-storage","materialized conversion verifies counts and preserves former calls",3,0,FALSE,FALSE,0,0.213000000000001,0.0369999999999999,0.331000000000003,3
+"test-six-storage.R","six-storage","conversion recovers after sources publish and layout probes preserve counts",4,0,FALSE,FALSE,0,0.734999999999999,0.0430000000000001,0.948,4
+"test-six-storage.R","six-storage","pruning respects live cache dependencies and drops only owned unused caches",4,0,FALSE,FALSE,0,0.442,0.048,0.630000000000003,4
+"test-six-storage.R","six-storage","manual source-view edits cannot reuse manifest-only fingerprints",2,0,FALSE,FALSE,0,0.161000000000001,0.0379999999999998,0.295999999999999,2
+"test-storage-recovery-qc.R","storage-recovery-qc","external CH3 views survive reconnect and match materialized imports",5,0,FALSE,FALSE,0,0.157999999999998,0.06,0.356999999999999,5
+"test-storage-recovery-qc.R","storage-recovery-qc","source relocation preserves checksums and changed files invalidate managed results",7,0,FALSE,FALSE,0,0.395,0.0540000000000003,0.580999999999996,7
+"test-storage-recovery-qc.R","storage-recovery-qc","windows and annotations reuse the same position cache",3,0,FALSE,FALSE,0,0.873000000000001,0.145,2.497,3
+"test-storage-recovery-qc.R","storage-recovery-qc","position and differential checkpoints survive interrupted publication and reconnect",10,0,FALSE,FALSE,0,1.296,0.0609999999999999,1.586,10
+"test-storage-recovery-qc.R","storage-recovery-qc","shared QC loci preserve sample alignment and bound collected observations",8,0,FALSE,FALSE,0,0.215000000000003,0.028,0.276999999999994,8
+"test-storage-recovery-qc.R","storage-recovery-qc","position and region partitions resume without duplicate rows",8,0,FALSE,FALSE,0,0.442999999999998,0.0489999999999999,0.631,8
+"test-storage-recovery-qc.R","storage-recovery-qc","resume refuses changed statistical input and source renaming marks descendants",5,0,FALSE,FALSE,0,0.871000000000002,0.081,1.173,5
+"test-storage-recovery-qc.R","storage-recovery-qc","QC preserves missingness and CH3 coverage summaries stay aggregated",9,0,FALSE,FALSE,0,0.317,0.0590000000000002,0.493000000000002,9
+"test-storage-recovery-qc.R","storage-recovery-qc","external creation preserves existing analyses",2,0,FALSE,FALSE,0,0.116999999999997,0.0429999999999997,0.275999999999996,2
+"test-storage-recovery-qc.R","storage-recovery-qc","durable worker databases resume individual locus batches",3,0,FALSE,FALSE,0,0.267000000000003,0.0420000000000003,0.405999999999999,3
+"test-storage-recovery-qc.R","storage-recovery-qc","result writes and completion markers roll back together",4,0,FALSE,FALSE,0,0.844999999999999,0.0339999999999998,0.998000000000005,4
+"test-storage-recovery-qc.R","storage-recovery-qc","completed windows reuse validated output and interrupted replacements take precedence",7,0,FALSE,FALSE,0,1.093,0.0869999999999997,1.401,7
+"test-storage-recovery-qc.R","storage-recovery-qc","region annotation headers and three-column BED preserve half-open membership",2,0,FALSE,FALSE,0,0.338999999999999,0.052,0.484000000000002,2
+"test-storage-recovery-qc.R","storage-recovery-qc","copied databases own separate recovery directories",4,0,FALSE,FALSE,0,0.606999999999999,0.0390000000000001,0.786999999999999,4

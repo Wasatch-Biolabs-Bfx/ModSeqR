@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+matrix_libs='$(BLAS_LIBS) $(FLIBS)'
+matrix_cppflags=""
+case "$(uname -s)" in
+  Darwin)
+    if [ "${MODSEQR_USE_R_BLAS:-0}" = "1" ]; then
+      matrix_libs='$(BLAS_LIBS)'
+      matrix_cppflags='-DMODSEQR_R_BLAS'
+    else
+      matrix_libs='-framework Accelerate'
+    fi ;;
+esac
+sed -e "s|@MATRIX_LIBS@|$matrix_libs|g" \
+    -e "s|@MATRIX_CPPFLAGS@|$matrix_cppflags|g" src/Makevars.in > src/Makevars

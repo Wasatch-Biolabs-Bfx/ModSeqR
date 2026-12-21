@@ -1,0 +1,5 @@
+stage,sampled_peak_file_bytes,coverage
+beta,12288,latter portion only
+validate,1950953472,whole stage; approximately 0.5 second sampling
+beta-interrupted,12288,whole stage; approximately 0.5 second sampling
+beta-resumed,50995200,whole stage; approximately 0.5 second sampling

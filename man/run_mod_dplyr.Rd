@@ -8,8 +8,15 @@ run_mod_dplyr(
   mod_db,
   table_name,
   expr,
-  mode = c("collect", "compute"),
-  output_table = NULL
+  mode = c("collect", "compute", "lazy"),
+  output_table = NULL,
+  max_rows = 1e+05,
+  memory_mb = NULL,
+  allow_large = FALSE,
+  dependencies = table_name,
+  resume = TRUE,
+  reuse = TRUE,
+  overwrite = TRUE
 )
 }
 \arguments{
@@ -25,9 +32,22 @@ a data frame in R. If `"compute"`, the result is stored as a new table in the da
 
 \item{output_table}{Required if `mode = "compute"`. Name of the output table to create or overwrite
 with the result of `expr(tbl_ref)`.}
+
+\item{max_rows}{Maximum rows collected; default 100000, NULL removes the row limit.}
+
+\item{memory_mb}{R collection buffer allowance in MB.}
+
+\item{allow_large}{Explicitly bypass the collection-memory guard.}
+
+\item{dependencies}{All input table names used by expr, for lineage and validation.}
+
+\item{resume, reuse, overwrite}{Resume a matching query, reuse validated results, or replace after success.}
 }
 \value{
-If `mode = "collect"`, returns a data frame. If `mode = "compute"`, returns `NULL` invisibly.
+If \code{mode = "collect"}, returns a data frame directly. If \code{mode = "compute"},
+  invisibly returns the \code{"mod_db"} object (connection closed). In compute mode,
+  \code{last_result} is set to a tibble with columns \code{sample_name} and \code{n} if the
+  output table contains a \code{sample_name} column, otherwise a single integer row count.
 }
 \description{
 Connects to a DuckDB database, evaluates a user-supplied expression on a specified table,

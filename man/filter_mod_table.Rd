@@ -4,7 +4,15 @@
 \alias{filter_mod_table}
 \title{Filter a DuckDB Table and Save to a New Table}
 \usage{
-filter_mod_table(mod_db, input_table, output_table, ...)
+filter_mod_table(
+  mod_db,
+  input_table,
+  output_table,
+  ...,
+  resume = TRUE,
+  reuse = TRUE,
+  overwrite = TRUE
+)
 }
 \arguments{
 \item{mod_db}{Path to the DuckDB database file (e.g., `"my_data.mod.db"`).}
@@ -15,9 +23,13 @@ filter_mod_table(mod_db, input_table, output_table, ...)
 
 \item{...}{Filtering expressions (e.g., `score > 0.5`, `gene_id == "abc"`). These are unquoted expressions
 passed directly to `dplyr::filter()`.}
+
+\item{resume, reuse, overwrite}{Resume blocks, reuse validated outputs, or atomically replace an existing result.}
 }
 \value{
-Invisibly returns the path to the DuckDB file (invisibly).
+Invisibly returns the updated \code{"mod_db"} object. \code{last_result} is set to a
+  tibble with columns \code{sample_name} and \code{n} (row count per sample) if the output
+  table contains a \code{sample_name} column, otherwise a single integer row count.
 }
 \description{
 Applies filter conditions to a table in a DuckDB database and saves the result
@@ -26,10 +38,12 @@ is translated to SQL and executed inside the database (not in R).
 }
 \examples{
 \dontrun{
-filter_mod_table(mod_db = train_db, 
-input_table = "collapsed_windows", 
-output_table = "collapsed_windows",
-!(chrom \%in\% c("chrX", "chrY")))
+filter_mod_table(
+  mod_db = train_db,
+  input_table = "collapsed_windows",
+  output_table = "collapsed_windows",
+  !(chrom \%in\% c("chrX", "chrY"))
+)
 }
 
 }

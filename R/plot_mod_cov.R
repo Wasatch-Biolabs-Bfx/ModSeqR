@@ -5,22 +5,36 @@
 #' methylation data.
 #'
 #' @param mod_db A data base either linking to the file name or of class mod_db.
-#' @param call_type Either positions or regions data to analyze coverage on.
+#' @param input_table A string specifying the table name to analyze coverage on.
+#'   Default is \code{"positions"}.
 #' @param plot Logical, if \code{TRUE}, the function will generate a histogram of
-#' the coverage data. Default is \code{FALSE}.
+#' the coverage data. Default is \code{TRUE}.
 #' @param save_path Pathway to save the plot to. Usually .pdf or .png.
 #' @param max_rows The maximum amount of rows wanted for calculation. This argument can help analysis run faster when there is a lot of data.
+#' @param cache Persist and reuse full-data distribution summaries, default TRUE.
+#'   Random max_rows samples are never cached. FALSE recomputes without caching.
+#' @param cache_version Optional immutable input version string. NULL (default)
+#'   validates the measured column with a content scan before reuse. Supplying a
+#'   version skips that scan; the caller must change it whenever input values change.
+#' @param call_type Deprecated. Use \code{input_table} instead.
 #'
-#' @return If \code{plot} is \code{FALSE}, the function prints summary statistics
-#' and percentiles of the coverage data. If \code{plot} is \code{TRUE}, it prints a
-#' histogram of the log-transformed coverage data.
+#' @section Bounded distributions:
+#' Counts, moments and histogram bins are aggregated in DuckDB. Quantiles are
+#' approximate. With plot=FALSE, last_result contains summary, quantiles and bins;
+#' with plot=TRUE, these are attached to the plot as its statistics attribute.
+#' @return Invisibly returns the \code{"mod_db"} object (connection remains reusable). Prints
+#'   summary statistics when \code{plot = FALSE}, or a histogram when \code{plot = TRUE}.
+#'   \code{last_result} is set to the \code{ggplot} object when \code{plot = TRUE}.
 #'
 #' @examples
-#'  # Specify the path to the database
-#'  mod_db <- system.file("my_data.mod.db", package = "ModSeqR")
-#'  
-#'  # Get coverage statistics for the 'positions' call type without plotting
-#'  plot_mod_cov(mod_db = mod_db, call_type = "positions")
+#' \dontrun{
+#' # Requires an existing database with a positions table.
+#' mod_db <- connect_mod_db("my_data.mod.db")
+#'
+#' # Get coverage statistics for the 'positions' input table without plotting
+#' plot_mod_cov(mod_db = mod_db, input_table = "positions", plot = FALSE)
+#' disconnect_mod_db(mod_db)
+#' }
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbExistsTable
 #' @importFrom duckdb duckdb
@@ -30,116 +44,10 @@
 #'
 #' @export
 
-plot_mod_cov <- function(mod_db,
-                          call_type = "positions",
-                          plot = TRUE,
-                          save_path = NULL,
-                         max_rows = NULL)
-{
-  start_time <- Sys.time()
-  # Open the database connection
+plot_mod_cov <- function(mod_db, input_table = "positions", plot = TRUE, save_path = NULL, max_rows = NULL, call_type = NULL, cache = TRUE, cache_version = NULL) {
+  if (!is.null(call_type)) input_table <- call_type
   mod_db <- .modhelper_connectDB(mod_db)
-  
-  if (length(call_type) > 1) {
-    call_type = c("positions")
-  }
-  
-  # Check for specific table and connect to it in the database
-  if (!dbExistsTable(mod_db$con, call_type)) {
-    stop(paste0(call_type, " Table does not exist in the database. Check spelling or make sure you create it first.\n"))
-  }
-  
-  # Determine total number of rows first
-  total_rows <- tbl(mod_db$con, call_type) |> summarise(n = n()) |> pull(n)
-  
-  # Sample in SQL if max_rows is given and valid
-  if (!is.null(max_rows)) {
-    if (max_rows > total_rows) {
-      stop(paste0("Requested max_rows (", max_rows, 
-                  ") exceeds available rows in the table (", total_rows, ")."))
-    }
-    
-    modseq_dat <- tbl(mod_db$con, sql(paste0(
-      "SELECT * FROM ", call_type, 
-      " USING SAMPLE ", max_rows, " ROWS"
-    )))
-  } else {
-    modseq_dat <- tbl(mod_db$con, call_type)
-  }
-  
-  # Checks
-  stopifnot("Invalid dataframe format. A 'num_calls' or 'mean_num_calls' column must be present." =
-              any(c("num_calls", "mean_num_calls") %in% colnames(modseq_dat)))
-  
-  # Clean dataframe
-  modseq_dat <- na.omit(modseq_dat)
-  
-  # Decide if per base or per region
-  regional_dat = "region_name" %in% colnames(modseq_dat)
-  
-  # if (!regional_dat) {
-  num_calls = pull(modseq_dat, num_calls)
-  # } else {
-  #   num_calls = pull(modseq_dat, mean_num_calls)
-  # }
-  
-  qts <- c(seq(0, 0.9, 0.1), 0.95, 0.99, 0.995, 0.999, 1)
-  
-  # PLOT COVERAGE STATS
-  title <- "read coverage statistics per base\n"
-  
-  if (regional_dat) {
-    title <- "read coverage statistics per region\n"
-  } else if (call_type == "windows") {
-    title <- "read coverage statistics per window\n"
-  }
-  
-  cat(title)
-  cat("summary:\n")
-  print( summary( num_calls ) )
-  cat("percentiles:\n")
-  print(quantile(num_calls, p=qts ))
-  cat("\n")
-    
-  if (plot) {
-    x_title <- "log10 of read coverage per base"
-    if (regional_dat) {
-      x_title <- "log10 of read coverage per region"
-    } else if (call_type == "windows") {
-      x_title <- "log10 of read coverage per window"
-    }
-    
-    # Create a data frame from your list
-    plot <- data.frame(coverage = log10(num_calls))
-    
-    # Create the histogram
-    p <- ggplot(plot, aes(x = coverage)) +
-      geom_histogram(
-        binwidth = 0.25, 
-        fill = "chartreuse4",
-        color = "black", 
-        linewidth = 0.25) +
-      labs(
-        title = "Histogram of CpG Coverage",
-        x = x_title, 
-        y = "Frequency") +
-      theme_minimal() +
-      theme(
-        #panel.grid = element_blank(),              # removes all gridlines
-        plot.title = element_text(hjust = 0.5)     # centers the plot title
-      )
-    print(p)
-    
-    # Save the plot if save_path is specified
-    if (!is.null(save_path)) {
-      ggsave(filename = save_path, plot = p, width = 8, height = 6, dpi = 300)
-      cat("Coverage plot saved to ", save_path, "\n")
-    }
-  }
-  
-  end_time <- Sys.time()
-  message("Time elapsed: ", end_time - start_time, "\n")
-  
-  mod_db <- .modhelper_closeDB(mod_db)
-  invisible(mod_db)
+  fields <- DBI::dbListFields(.get_con(mod_db), input_table)
+  value <- if ("num_calls" %in% fields) "num_calls" else "mean_num_calls"
+  .mod_qc_distribution(mod_db, input_table, value, plot, save_path, max_rows, "Call coverage", cache = cache, cache_version = cache_version)
 }

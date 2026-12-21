@@ -1,0 +1,16 @@
+"n_group","phi","depth","model","phi_control","depth_control","scenario"
+20,0,10,"beta_binomial",0,10,1
+200,0,10,"beta_binomial",0,10,2
+20,0.05,10,"beta_binomial",0.05,10,3
+200,0.05,10,"beta_binomial",0.05,10,4
+20,0.2,10,"beta_binomial",0.2,10,5
+200,0.2,10,"beta_binomial",0.2,10,6
+20,0,50,"beta_binomial",0,50,7
+200,0,50,"beta_binomial",0,50,8
+20,0.05,50,"beta_binomial",0.05,50,9
+200,0.05,50,"beta_binomial",0.05,50,10
+20,0.2,50,"beta_binomial",0.2,50,11
+200,0.2,50,"beta_binomial",0.2,50,12
+200,0.02,50,"unequal_dispersion_coverage",0.2,10,13
+200,0.05,50,"correlated_calls",0.05,50,14
+200,0.05,50,"informative_coverage",0.05,50,15

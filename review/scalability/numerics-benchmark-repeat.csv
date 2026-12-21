@@ -1,0 +1,9 @@
+"stage","method","implementation","samples_per_group","loci","seconds"
+"kernel","log_reg","reference",100,1000,0.513
+"kernel","log_reg","direct",100,1000,0.0089999999999999
+"kernel","beta_bin","reference",100,1000,3.755
+"kernel","beta_bin","compiled",100,1000,0.498
+"workflow","log_reg","reference",100,1000,1.178
+"workflow","log_reg","optimized",100,1000,0.51
+"workflow","beta_bin","reference",100,1000,4.426
+"workflow","beta_bin","optimized",100,1000,1.052

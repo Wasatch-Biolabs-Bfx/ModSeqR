@@ -1,0 +1,9 @@
+"step","seconds","observations","bytes"
+"external_create",0.14,8e+05,798720
+"materialized_create",0.307,8e+05,4468736
+"positions_build",0.173,8e+05,NA
+"positions_reuse",0.0130000000000003,80000,NA
+"qc_panel_200_samples",0.157,460000,3693240
+"qc_correlation_200_samples",0.0830000000000002,460000,NA
+"qc_pca_200_samples",0.138,460000,NA
+"qc_full_distribution_5m_rows",0.207,5e+06,NA

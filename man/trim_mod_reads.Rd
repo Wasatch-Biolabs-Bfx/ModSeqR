@@ -44,7 +44,8 @@ samples are copied through unchanged.}
 }
 \value{
 Invisibly returns the updated \code{mod_db} object, with
-  \code{current_table} set to \code{output_table}.
+  \code{current_table} set to \code{output_table}. \code{last_result} is set to a tibble
+  with columns \code{sample_name} and \code{n} (row count per sample).
 }
 \description{
 Creates a new table in a mod database that keeps only methylation calls
@@ -62,12 +63,16 @@ and ALL rows from other samples are retained unchanged in the output table.
 trim_mod_reads(mod_db, by_frac = 0.1, trim_end = TRUE, output_table = "calls_trimmed")
 
 # Trim last 10\% of reads only for Alzheimers2, keep all other samples intact
-trim_mod_reads(mod_db, by_frac = 0.1, trim_end = TRUE,
-               samples = "Alzheimers2", output_table = "calls_trimmed_A2")
+trim_mod_reads(mod_db,
+  by_frac = 0.1, trim_end = TRUE,
+  samples = "Alzheimers2", output_table = "calls_trimmed_A2"
+)
 
 # Trim both ends (5\% each) for a subset of samples
-trim_mod_reads(mod_db, by_frac = 0.05, trim_start = TRUE, trim_end = TRUE,
-               samples = c("Control1", "Control2"), output_table = "calls_trimmed_controls")
+trim_mod_reads(mod_db,
+  by_frac = 0.05, trim_start = TRUE, trim_end = TRUE,
+  samples = c("Control1", "Control2"), output_table = "calls_trimmed_controls"
+)
 }
 
 }

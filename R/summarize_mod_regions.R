@@ -19,9 +19,10 @@
 #' @param mod_db Path to a \code{.mod.db} DuckDB file or a \code{"mod_db"} object.
 #'   A connection is opened via internal helpers and cleaned on return.
 #' @param input_table Source table containing call-level records (default \code{"calls"}).
-#'   Must contain at least: \code{sample_name}, \code{chrom}, \code{start}, \code{end}, \code{call_code}.
+#'   Also accepts position counts with sample_name, chrom, start, num_calls and
+#'   the selected modification count columns. Overlapping windows are not position inputs.
 #' @param output_table Destination table name (default \code{"regions"}).
-#' @param region_file BED/TSV/CSV path with columns \code{chrom}, \code{start}, \code{end}
+#' @param region_file Database annotation table name or BED/TSV/CSV/Parquet path with columns \code{chrom}, \code{start}, \code{end}
 #'   and optional \code{region_name}. If missing, \code{region_name} is synthesized as
 #'   \code{"chrom_start_end"}.
 #' @param join Join type between positions and regions: one of \code{"inner"}, \code{"left"},
@@ -36,31 +37,24 @@
 #' @param unmod_label Label used to name unmodified columns (default \code{"c"}).
 #' @param min_num_calls Minimum total calls required at the \emph{region} level to be written
 #'   (default \code{1}). Regions below this threshold are skipped.
-#' @param batch_size Optional integer number of annotation regions to process per batch
-#'   for each sample. If \code{NULL}, all regions are processed in one batch.
-#' @param temp_dir Directory for DuckDB temporary files (default \code{tempdir()}).
-#' @param threads Integer DuckDB thread count. If \code{NULL}, an internal heuristic
-#'   (typically all-but-one core) is used.
-#' @param memory_limit DuckDB memory limit string (e.g. \code{"16384MB"}).
-#'   If \code{NULL}, an internal heuristic (~80\% of RAM) is used.
-#' @param overwrite If \code{TRUE} and \code{output_table} exists, it is dropped before writing.
+#' @param batch_size Genomic span of annotation-start blocks; NULL uses configure_mod_resources(). Long annotations may span additional bases.
+#' @param overwrite Permit atomic replacement of an existing output after success.
+#'   Previous data are retained under a versioned name. FALSE rejects replacement.
 #'
+#' @param reuse Reuse a matching completed region summary after validation.
+#' @param resume Resume committed sample/chromosome partitions after interruption.
+#' @param use_cache Reuse validated per-position counts for raw inputs, default TRUE.
+#' @section Recovery and reuse:
+#' Matching completed summaries are reused after input/output validation.
+#' Each sample/chromosome partition commits its rows and completion marker together.
+#' Repeat the same call after interruption to resume. Changed input or parameters
+#' require a new output name or resume=FALSE. See \code{\link{get_mod_run_status}}.
 #' @details
-#' The function:
-#' \enumerate{
-#'   \item Reads \code{region_file} (CSV/TSV/BED) and normalizes columns. If \code{region_name}
-#'         is absent, it is synthesized. Basic chromosome-prefix harmonization is performed when
-#'         DB positions and annotation disagree on presence of a \code{"chr"} prefix.
-#'   \item Configures DuckDB pragmas (\code{temp_directory}, \code{threads}, \code{memory_limit}).
-#'   \item Builds per-position counts (one row per \code{sample_name}, \code{chrom}, \code{start})
-#'         for the requested classes (\code{<label>_counts}, plus fractions later). Position
-#'         aggregation is computed chromosome-by-chromosome per sample to reduce peak
-#'         \code{GROUP BY} resource usage.
-#'   \item Joins positions to regions using the chosen \code{join} type and aggregates per region:
-#'         \code{num_sites}, \code{num_calls}, \code{<label>_counts}, and
-#'         \code{<label>_frac} = \code{<label>_counts / num_calls}.
-#'         Region processing can be split into annotation-sized batches via \code{batch_size}.
-#' }
+#' Annotations are read in SQL and normalized to half-open intervals. Exact duplicate
+#' regions are removed. Basic chromosome-prefix harmonization is preserved.
+#' Each sample and annotation-start block commits independently. Position caches are
+#' reused across windows and annotations, including unchanged samples after cohort additions.
+#' Counts are recomputed from inside-region positions, never summed from overlapping windows.
 #'
 #' @return (Invisibly) a \code{"mod_db"} object pointing to the same DB file with
 #'   \code{current_table} set to \code{output_table}. The created table has columns:
@@ -70,6 +64,8 @@
 #'     \item for each label in \code{c(unmod_label, parsed(mod_code))}:
 #'           \code{<label>_counts}, \code{<label>_frac}.
 #'   }
+#'   \code{last_result} is set to a tibble with columns \code{sample_name} and \code{n}
+#'   (row count per sample in the output table).
 #'
 #' @examples
 #' \dontrun{
@@ -79,12 +75,12 @@
 #'   region_file = "islands_hg38.bed"
 #' )
 #'
-#' # Novel 'a' code and m+h combination, left join to keep empty regions
+#' # Novel 'a' code and m+h combination, annotation-preserving right join
 #' summarize_mod_regions(
-#'   mod_db      = "my_db.mod.db",
+#'   mod_db = "my_db.mod.db",
 #'   region_file = "islands_hg38.csv",
-#'   mod_code    = c("a","m + h"),
-#'   join        = "left",
+#'   mod_code = c("a", "m + h"),
+#'   join = "right",
 #'   min_num_calls = 10
 #' )
 #' }
@@ -99,276 +95,83 @@
 #' @importFrom glue glue
 #' @importFrom readr read_csv read_tsv
 #' @importFrom tools file_ext
+#' @section Coordinates:
+#' An anchored position contributes when annotation start <= position start
+#' and position start < annotation end (0-based half-open intervals).
+#' Position zero is included.
+#'
 #' @export
 
 summarize_mod_regions <- function(mod_db,
-                                  input_table  = "calls",
+                                  input_table = "calls",
                                   output_table = "regions",
                                   region_file,
-                                  join = c("inner","left","right"),
+                                  join = c("inner", "left", "right"),
                                   chrs = NULL,
-                                  samples = NULL,             # NULL = all samples
-                                  mod_code    = c("m", "h", "m + h"),
-                                  unmod_code  = "-",
+                                  samples = NULL, # NULL = all samples
+                                  mod_code = c("m", "h", "m + h"),
+                                  unmod_code = "-",
                                   unmod_label = "c",
                                   min_num_calls = 1,
                                   batch_size = NULL,
-                                  temp_dir = tempdir(),
-                                  threads = NULL,             # default: all-but-one
-                                  memory_limit = NULL,        # default: ~80% RAM
-                                  overwrite = TRUE)
-{
-  start_time <- Sys.time()
+                                  overwrite = TRUE,
+                                  use_cache = TRUE, reuse = TRUE, resume = TRUE) {
+  mod_db <- .modhelper_connectDB(mod_db)
+  con <- .get_con(mod_db)
+  qi <- function(x) .mod_qi(con, x)
+  qs <- function(x) .mod_qs(con, x)
   join <- match.arg(join)
-  
-  # ---- Read annotation (CSV/TSV/BED) ------------------------------------------
-  ext <- tools::file_ext(region_file)
-  if (tolower(ext) == "csv") {
-    annotation <- readr::read_csv(
-      region_file,
-      col_names = c("chrom","start","end","region_name"),
-      show_col_types = FALSE
-    )
-  } else if (tolower(ext) %in% c("tsv","bed")) {
-    annotation <- readr::read_tsv(
-      region_file,
-      col_names = c("chrom","start","end","region_name"),
-      show_col_types = FALSE
-    )
-  } else {
-    stop("Invalid file type: ", ext, ". Only CSV, TSV, or BED are supported.")
+  min_num_calls <- .window_integer(min_num_calls, "min_num_calls")
+  block_bp <- .window_integer(batch_size %||% .mod_block_bp(), "batch_size")
+  original_input <- input_table
+  annotation <- .mod_annotation(mod_db, region_file)
+  if (use_cache && "call_code" %in% DBI::dbListFields(con, input_table)) {
+    cached <- .mod_cached_positions(mod_db, input_table, mod_code, unmod_code, unmod_label, chrs, samples)
+    input_table <- cached$current_table
   }
-  
-  # If file has a header row that duplicates colnames, drop it
-  if (nrow(annotation) > 0 && tolower(annotation$chrom[1]) %in% c("chr","chrom")) {
-    annotation <- annotation[-1, , drop = FALSE]
+  fields <- DBI::dbListFields(con, input_table)
+  position_input <- !"call_code" %in% fields
+  if (position_input && any(c("num_sites", "region_name") %in% fields)) stop("Region summaries need raw calls or unique positions, not windows/regions.")
+  cnt <- .build_pos_count_sql(unmod_code, unmod_label, .parse_mod_specs(mod_code))
+  labels <- cnt$labels_all
+  if (anyDuplicated(labels) || any(!grepl("^[A-Za-z][A-Za-z0-9_]*$", labels))) stop("Invalid modification labels.")
+  if (position_input) .modhelper_check_cols(con, input_table, c("num_calls", paste0(labels, "_counts")))
+  signature <- .window_signature(list(.mod_input_signature(con, input_table), .mod_input_signature(con, annotation)))
+  run <- .mod_start_run(mod_db, "regions", original_input, output_table, list(annotation = annotation, join = join, chrs = sort(chrs), samples = sort(samples), mod_code = mod_code, unmod_code = unmod_code, unmod_label = unmod_label, min_num_calls = min_num_calls, block_bp = block_bp), resume, reuse, overwrite, signature = signature)
+  if (run$reused) {
+    return(.mod_result(mod_db, output_table))
   }
-  
-  # Synthesize region_name if missing
-  if (!"region_name" %in% names(annotation) || all(is.na(annotation$region_name))) {
-    annotation$region_name <- paste(annotation$chrom, annotation$start, annotation$end, sep = "_")
-  }
-  
-  # ---- Open DB and set resource caps ------------------------------------------
-  mod_db <- ModSeqR:::.modhelper_connectDB(mod_db)
-  
-  caps <- .auto_duckdb_resource_caps(0.80)
-  thr  <- if (is.null(threads)) caps$threads else threads
-  mem  <- if (is.null(memory_limit)) caps$memory_limit else memory_limit
-  
-  dir.create(temp_dir, recursive = TRUE, showWarnings = FALSE)
-  DBI::dbExecute(mod_db$con, sprintf("PRAGMA temp_directory='%s';", temp_dir))
-  DBI::dbExecute(mod_db$con, sprintf("PRAGMA memory_limit='%s';", mem))
-  DBI::dbExecute(mod_db$con, sprintf("PRAGMA threads=%d;", thr))
-  
-  in_id  <- as.character(DBI::dbQuoteIdentifier(mod_db$con, input_table))
-  out_id <- as.character(DBI::dbQuoteIdentifier(mod_db$con, output_table))
-  
-  if (DBI::dbExistsTable(mod_db$con, output_table) && overwrite)
-    DBI::dbRemoveTable(mod_db$con, output_table)
-  
-  # ---- Determine sample list ---------------------------------------------------
-  samp_query <- sprintf("SELECT DISTINCT sample_name FROM %s WHERE sample_name IS NOT NULL", in_id)
-  all_samps <- DBI::dbGetQuery(mod_db$con, samp_query)[,1]
-  if (!is.null(samples)) {
-    all_samps <- intersect(all_samps, samples)
-  }
-  if (length(all_samps) == 0) stop("No samples found.")
-  
-  # ---- Build dynamic count SQL like positions/windows --------------------------
-  specs   <- .parse_mod_specs(mod_code)
-  cntsql  <- .build_pos_count_sql(unmod_code, unmod_label, specs)
-  countsS <- cntsql$select_counts_pos
-  labels  <- cntsql$labels_all
-  
-  cat("Summarizing Regions...\n")
-  
-  # ---- Prepare output schema with dynamic columns ------------------------------
-  count_nulls <- paste(sprintf("CAST(NULL AS BIGINT) AS %s_counts", labels), collapse = ",\n      ")
-  frac_nulls  <- paste(sprintf("CAST(NULL AS DOUBLE) AS %s_frac",  labels), collapse = ",\n      ")
-  schema_sql <- glue::glue("
-    CREATE TABLE IF NOT EXISTS {out_id} AS
-    SELECT
-      CAST(NULL AS VARCHAR) AS sample_name,
-      CAST(NULL AS VARCHAR) AS region_name,
-      CAST(NULL AS VARCHAR) AS chrom,
-      CAST(NULL AS BIGINT)  AS start,
-      CAST(NULL AS BIGINT)  AS \"end\",
-      CAST(NULL AS BIGINT)  AS num_sites,
-      CAST(NULL AS BIGINT)  AS num_calls,
-      {count_nulls},
-      {frac_nulls}
-    WHERE 1=0;
-  ")
-  DBI::dbExecute(mod_db$con, schema_sql)
-  
-  # ---- Upload annotation to temp table -----------------------------------------
-  DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_annotation;")
-  DBI::dbWriteTable(mod_db$con, "temp_annotation", annotation, temporary = TRUE)
-  
-  # If no chromosomes specified, use all unique chroms in the data
-  if (is.null(chrs)) {
-    chrs <- DBI::dbGetQuery(
-      mod_db$con,
-      sprintf("SELECT DISTINCT chrom FROM %s ORDER BY chrom", in_id)
-    )[, 1]
-  }
-  
-  # ---- Chromosome filter clause ------------------------------------------------
-  chr_clause <- .chrom_filter_sql(chrs)
-  
-  # ---- Harmonize 'chr' prefix if needed (simple heuristic) ---------------------
-  # Check whether positions have 'chr' prefix
-  has_chr_positions <- DBI::dbGetQuery(mod_db$con, sprintf("
-    SELECT CASE WHEN EXISTS (
-      SELECT 1 FROM %s WHERE chrom LIKE 'chr%%' LIMIT 1
-    ) THEN 1 ELSE 0 END AS v
-  ", in_id))$v[1] == 1
-  
-  has_chr_annot <- any(grepl("^chr", annotation$chrom))
-  
-  if (has_chr_positions && !has_chr_annot) {
-    # add 'chr' to annotation
-    DBI::dbExecute(mod_db$con, "UPDATE temp_annotation SET chrom = 'chr' || CAST(chrom AS VARCHAR);")
-  } else if (!has_chr_positions && has_chr_annot) {
-    # strip 'chr' from annotation
-    DBI::dbExecute(mod_db$con, "UPDATE temp_annotation SET chrom = REGEXP_REPLACE(chrom, '^chr', '');")
-  }
-
-  DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_annotation_batched;")
-  DBI::dbExecute(mod_db$con, "
-    CREATE TEMP TABLE temp_annotation_batched AS
-    SELECT
-      chrom,
-      start,
-      \"end\",
-      region_name,
-      ROW_NUMBER() OVER (ORDER BY chrom, start, \"end\", region_name) AS rn
-    FROM temp_annotation
-  ")
-
-  total_regions <- DBI::dbGetQuery(mod_db$con,
-                                   "SELECT COUNT(*) AS n FROM temp_annotation_batched")$n[1]
-  if (!is.finite(total_regions) || total_regions == 0) {
-    stop("No regions found in region_file after parsing.")
-  }
-  reg_batch_size <- if (is.null(batch_size)) {
-    total_regions
-  } else {
-    as.integer(batch_size[1])
-  }
-  if (!is.finite(reg_batch_size) || reg_batch_size < 1) {
-    stop("batch_size must be >= 1 when provided.")
-  }
-  
-  # ---- Process per sample: position counts -> region aggregation ---------------
-  for (samp in all_samps) {
-    samp_esc <- gsub("'", "''", samp)
-
-    chrom_q <- glue::glue("\
-      SELECT DISTINCT chrom
-      FROM {in_id}
-      WHERE sample_name = '{samp_esc}' AND start > 0{chr_clause}
-      ORDER BY chrom
-    ")
-    sample_chroms <- DBI::dbGetQuery(mod_db$con, chrom_q)[, 1]
-    if (length(sample_chroms) == 0) {
-      next
+  on.exit(.mod_fail_run(con, run), add = TRUE)
+  .mod_register_dependencies(con, run$run_id, c(original_input, input_table, annotation))
+  af <- DBI::dbListFields(con, annotation)
+  region_name <- if ("region_name" %in% af) "COALESCE(NULLIF(region_name::VARCHAR,''),chrom||'_'||start||'_'||\"end\")" else "chrom||'_'||start||'_'||\"end\""
+  # Keep the established prefix harmonization, without collecting annotations.
+  has_src <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) FILTER(WHERE chrom::VARCHAR LIKE 'chr%')>0 v FROM", qi(input_table)))$v
+  has_ann <- DBI::dbGetQuery(con, paste("SELECT COUNT(*) FILTER(WHERE chrom::VARCHAR LIKE 'chr%')>0 v FROM", qi(annotation)))$v
+  chrom_expr <- if (has_src && !has_ann) "'chr'||chrom" else if (!has_src && has_ann) "regexp_replace(chrom,'^chr','')" else "chrom"
+  ann <- paste0("SELECT DISTINCT ", chrom_expr, '::VARCHAR chrom,start::BIGINT AS start,"end"::BIGINT "end",', region_name, " region_name FROM ", qi(annotation))
+  parts <- DBI::dbGetQuery(con, paste0("SELECT DISTINCT chrom,FLOOR(start/", block_bp, ") block FROM (", ann, ") a ORDER BY 1,2"))
+  if (!is.null(chrs)) parts <- parts[parts$chrom %in% chrs, , drop = FALSE]
+  all_samples <- DBI::dbGetQuery(con, paste("SELECT DISTINCT sample_name FROM", qi(input_table), "WHERE sample_name IS NOT NULL ORDER BY sample_name"))$sample_name
+  if (!is.null(samples)) all_samples <- intersect(all_samples, samples)
+  if (!length(all_samples)) stop("No samples found.")
+  counts <- paste0("SUM(p.", qi(paste0(labels, "_counts")), ")::BIGINT AS ", qi(paste0(labels, "_counts")))
+  fractions <- paste0("SUM(p.", qi(paste0(labels, "_counts")), ")*1.0/NULLIF(SUM(p.num_calls),0) AS ", qi(paste0(labels, "_frac")))
+  for (sample in all_samples) {
+    for (i in seq_len(nrow(parts))) {
+      unit <- .window_signature(list(sample, as.list(parts[i, ])))
+      if (.mod_job_done(con, run$run_id, unit)) next
+      a <- paste0("SELECT * FROM (", ann, ") a WHERE chrom=", qs(parts$chrom[i]), " AND start>=", .window_num(parts$block[i] * block_bp), " AND start<", .window_num((parts$block[i] + 1) * block_bp))
+      bounds <- DBI::dbGetQuery(con, paste0('SELECT MIN(start) lo,MAX("end") hi FROM (', a, ") a"))
+      source <- paste0("SELECT * FROM ", qi(input_table), " WHERE sample_name=", qs(sample), " AND chrom=", qs(parts$chrom[i]), " AND start>=", .window_num(bounds$lo), " AND start<", .window_num(bounds$hi))
+      p <- if (position_input) source else paste0("SELECT chrom,start,COUNT(*) num_calls,", cnt$select_counts_pos, " FROM (", source, ") s GROUP BY chrom,start")
+      query <- paste0("SELECT ", qs(sample), ' sample_name,a.region_name,a.chrom,a.start,a."end",COUNT(DISTINCT p.start)::BIGINT num_sites,COALESCE(SUM(p.num_calls),0)::BIGINT num_calls,', paste(c(counts, fractions), collapse = ","), " FROM (", a, ") a ", if (join == "right") "LEFT JOIN" else "JOIN", " (", p, ') p ON p.chrom=a.chrom AND p.start>=a.start AND p.start<a."end" GROUP BY a.region_name,a.chrom,a.start,a."end" HAVING COALESCE(SUM(p.num_calls),0)>=', min_num_calls)
+      .mod_resource_guard()
+      .mod_append_job(con, run, unit, query)
+      message("Regions: ", sample, ", ", parts$chrom[i], ", ", i, "/", nrow(parts), " annotation blocks")
     }
-
-    count_nulls_pos <- paste(sprintf("CAST(NULL AS BIGINT) AS %s_counts", labels), collapse = ",\n          ")
-    pos_schema_sql <- glue::glue("\
-      CREATE OR REPLACE TEMP TABLE temp_positions AS
-      SELECT
-          CAST(NULL AS VARCHAR) AS sample_name,
-          CAST(NULL AS VARCHAR) AS chrom,
-          CAST(NULL AS BIGINT)  AS start,
-          CAST(NULL AS BIGINT)  AS \"end\",
-          CAST(NULL AS BIGINT)  AS num_calls,
-          {count_nulls_pos}
-      WHERE 1=0
-    ")
-    DBI::dbExecute(mod_db$con, pos_schema_sql)
-
-    for (chr in sample_chroms) {
-      chr_esc <- gsub("'", "''", chr)
-      agg_chr_sql <- glue::glue("\
-        INSERT INTO temp_positions
-        SELECT
-            sample_name,
-            chrom,
-            start,
-            \"end\",
-            COUNT(*) AS num_calls,
-            {countsS}
-        FROM {in_id}
-        WHERE sample_name = '{samp_esc}'
-          AND chrom = '{chr_esc}'
-          AND start > 0
-        GROUP BY sample_name, chrom, start, \"end\"
-      ")
-      DBI::dbExecute(mod_db$con, agg_chr_sql)
-    }
-    
-    # Build dynamic SUMs and fractions at region level
-    sum_counts <- paste(sprintf("COALESCE(SUM(p.%s_counts), 0) AS %s_counts", labels, labels),
-                        collapse = ",\n          ")
-    frac_cols <- paste(sprintf(
-      "CASE WHEN COALESCE(SUM(p.num_calls),0) = 0 THEN NULL ELSE COALESCE(SUM(p.%s_counts),0) * 1.0 / COALESCE(SUM(p.num_calls),0) END AS %s_frac",
-      labels, labels), collapse = ",\n          ")
-    
-    # Choose JOIN keyword
-    join_kw <- switch(join,
-                      inner = "JOIN",
-                      left  = "LEFT JOIN",
-                      right = "RIGHT JOIN")
-
-    for (reg_start in seq.int(1, total_regions, by = reg_batch_size)) {
-      reg_end <- min(reg_start + reg_batch_size - 1, total_regions)
-
-      ann_chunk_sql <- glue::glue("
-        CREATE OR REPLACE TEMP VIEW temp_annotation_chunk AS
-        SELECT chrom, start, \"end\", region_name
-        FROM temp_annotation_batched
-        WHERE rn BETWEEN {reg_start} AND {reg_end}
-      ")
-      DBI::dbExecute(mod_db$con, ann_chunk_sql)
-
-      reg_sql <- glue::glue("
-        CREATE TEMP TABLE temp_regions AS
-        SELECT
-          p.sample_name,
-          a.region_name,
-          a.chrom,
-          a.start,
-          a.\"end\",
-          COUNT(*)                       AS num_sites,
-          COALESCE(SUM(p.num_calls), 0)  AS num_calls,
-          {sum_counts},
-          {frac_cols}
-        FROM temp_positions p
-        {join_kw} temp_annotation_chunk a
-          ON p.chrom = a.chrom
-         AND CAST(p.start AS DOUBLE) BETWEEN CAST(a.start AS DOUBLE) AND CAST(a.\"end\" AS DOUBLE)
-        GROUP BY p.sample_name, a.region_name, a.chrom, a.start, a.\"end\"
-        HAVING COALESCE(SUM(p.num_calls), 0) >= {min_num_calls};
-      ")
-
-      DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_regions;")
-      DBI::dbExecute(mod_db$con, reg_sql)
-      DBI::dbExecute(mod_db$con, glue::glue("INSERT INTO {out_id} SELECT * FROM temp_regions;"))
-      DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_regions;")
-      DBI::dbExecute(mod_db$con, "DROP VIEW IF EXISTS temp_annotation_chunk;")
-    }
-
-    DBI::dbExecute(mod_db$con, "DROP TABLE IF EXISTS temp_positions;")
   }
-  
-  # ---- Finish ------------------------------------------------------------------
-  message("Regions table created as ", output_table,
-          " (", round(as.numeric(Sys.time() - start_time, "secs"), 1), "s).")
-  
-  mod_db$current_table <- output_table
-  mod_db <- ModSeqR:::.modhelper_cleanup(mod_db)
-  invisible(mod_db)
+  if (!DBI::dbExistsTable(con, run$result_table)) stop("No annotation blocks matched the requested chromosomes.")
+  .mod_publish(con, run)
+  .mod_result(mod_db, output_table)
 }

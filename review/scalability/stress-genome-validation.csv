@@ -1,0 +1,3 @@
+samples,logical_rows,rows,max_count_fraction_error,max_bh_error,correlation_error,used_loci,imputed,variance_relative_error,score_gram_relative_error,coverage_mean_error,coverage_maximum_histogram_count_error,modification_mean_error,modification_maximum_histogram_count_error
+200,2273950227,11633770,2.99760216648792e-15,2.22044604925031e-16,1.95288230031565e-13,11756234,77296573,1.55017950843612e-12,2.50526885690392e-12,0,0,7.47486126329022e-08,0
+400,4547572565,11633770,6.21724893790088e-15,2.22044604925031e-16,1.72306613421824e-13,11756234,154921035,2.15863504800965e-12,2.48684244347532e-12,0,0,5.3849490200264e-08,0

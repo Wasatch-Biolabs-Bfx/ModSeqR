@@ -10,56 +10,68 @@ get_mod_stats(
   min_reads = c(1, 5, 10, 15),
   call_prob_threshold = 0.9,
   base_qual_threshold = 10,
-  silently = FALSE
+  silently = FALSE,
+  memory_limit = NULL,
+  temp_dir = NULL,
+  threads = 2
 )
 }
 \arguments{
 \item{ch3_file}{Character. Path to the Ch3 file in Parquet format.}
 
-\item{log_file}{Character (optional). Path to a log file where the output 
+\item{log_file}{Character (optional). Path to a log file where the output
 will be written. If NULL, results are printed to the console.}
 
-\item{min_reads}{Numeric vector. A set of thresholds for reporting CpG coverage 
+\item{min_reads}{Numeric vector. A set of thresholds for reporting CpG coverage
 at different minimum read counts. Default: \code{c(1, 5, 10, 15)}.}
 
-\item{call_prob_threshold}{Numeric. The minimum modification probability 
+\item{call_prob_threshold}{Numeric. The minimum modification probability
 to consider a high-confidence call. Default: \code{0.9}.}
 
-\item{base_qual_threshold}{Numeric. The minimum base quality required 
+\item{base_qual_threshold}{Numeric. The minimum base quality required
 to count as a high-quality call. Default: \code{10}.}
 
-\item{silently}{Logical. If \code{TRUE}, suppresses console output. 
+\item{silently}{Logical. If \code{TRUE}, suppresses console output.
 Default: \code{FALSE}.}
+
+\item{memory_limit}{DuckDB engine memory allowance; NULL uses the package default.}
+
+\item{temp_dir}{Disk-backed spill directory; defaults beside the CH3 file.}
+
+\item{threads}{DuckDB threads; default 2.}
 }
 \value{
-A list containing:
+Invisibly returns a list with elements:
 \describe{
   \item{\code{num_calls}}{Total number of modification calls in the file.}
   \item{\code{num_reads}}{Total number of unique reads in the file.}
-  \item{\code{cpg_coverage}}{A matrix with CpG coverage counts at different 
+  \item{\code{cpg_coverage}}{A matrix with CpG coverage counts at different
   \code{min_reads} thresholds.}
-  \item{\code{flag_counts}}{A data frame with the count and percentage of 
+  \item{\code{flag_counts}}{A data frame with the count and percentage of
   calls per flag value.}
-  \item{\code{high_conf_calls}}{A data frame with the count and percentage 
+  \item{\code{high_conf_calls}}{A data frame with the count and percentage
   of calls with modification probability above \code{call_prob_threshold}.}
-  \item{\code{high_qual_calls}}{A data frame with the count and percentage 
+  \item{\code{high_qual_calls}}{A data frame with the count and percentage
   of calls with base quality above \code{base_qual_threshold}.}
   \item{\code{avg_read_length}}{The mean read length.}
 }
+The list is returned invisibly so it does not auto-print; assign it to capture
+the values programmatically: \code{stats <- get_mod_stats("file.ch3")}.
 }
 \description{
-This function computes various statistics for a given Ch3 file stored in 
-Parquet format, including total calls, total reads, mean read length, 
-CpG coverage at different read thresholds, flag distributions, and high-quality 
+This function computes various statistics for a given Ch3 file stored in
+Parquet format, including total calls, total reads, mean read length,
+CpG coverage at different read thresholds, flag distributions, and high-quality
 call counts based on probability and base quality thresholds.
 }
 \details{
-The function reads the Ch3 file as a dataset and computes basic statistics 
-about the calls and reads. It also evaluates CpG coverage based on different 
-read count thresholds, distributions of flag values, and counts of high-quality 
+DuckDB scans Parquet and aggregates coverage thresholds before returning
+scalar summaries to R; per-CpG coverage is never collected. It computes statistics
+about the calls and reads. It also evaluates CpG coverage based on different
+read count thresholds, distributions of flag values, and counts of high-quality
 calls based on user-defined probability and quality thresholds.
 
-If a \code{log_file} is provided, the results are written to it. Otherwise, 
+If a \code{log_file} is provided, the results are written to it. Otherwise,
 they are printed to the console unless \code{silently = TRUE}.
 }
 \examples{

@@ -1,0 +1,28 @@
+     stage samples loci source_rows engine_mb elapsed_seconds output_rows
+1  windows     400 2000       8e+05       256          28.789       32000
+2  log_reg     400 2000       8e+05       256           2.397        2000
+3 beta_bin     400 2000       8e+05       256           3.924        2000
+4 exact_qc     400 2000       8e+05       256           1.785          NA
+  rss_after_bytes
+1       320339968
+2       349847552
+3       369901568
+4       447938560
+       38.69 real        41.85 user         2.32 sys
+           444301312  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               90334  page reclaims
+                2245  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                5684  voluntary context switches
+              124073  involuntary context switches
+        629242546845  instructions retired
+        159285808931  cycles elapsed
+           390529984  peak memory footprint

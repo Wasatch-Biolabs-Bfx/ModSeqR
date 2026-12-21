@@ -15,10 +15,9 @@ summarize_mod_positions(
   unmod_label = "c",
   min_num_calls = 1,
   batch_size = NULL,
-  temp_dir = tempdir(),
-  threads = NULL,
-  memory_limit = NULL,
-  overwrite = TRUE
+  overwrite = TRUE,
+  reuse = TRUE,
+  resume = TRUE
 )
 }
 \arguments{
@@ -28,7 +27,7 @@ is opened via internal helpers and closed on return.}
 \item{input_table}{Name of the source table containing call-level records (default \code{"calls"}).
 Must include at least: \code{sample_name}, \code{chrom}, \code{start}, \code{call_code}.}
 
-\item{output_table}{Name of the destination positions table to create/extend (default \code{"positions"}).}
+\item{output_table}{Name of the destination positions table to create (default \code{"positions"}).}
 
 \item{chrs}{Optional character vector of chromosome filters. If \code{NULL} (default),
 all chromosomes present in the data are used.}
@@ -47,18 +46,14 @@ Default: \code{c("m","h","m + h")}.}
 
 \item{min_num_calls}{Minimum total calls required at a position to be written (default \code{1}).}
 
-\item{batch_size}{Optional integer number of aggregated position rows to process per batch
-for each sample. If \code{NULL}, all rows for a sample are processed in one batch.}
+\item{batch_size}{Genomic bases per preparation/checkpoint block; NULL uses configure_mod_resources().}
 
-\item{temp_dir}{Directory for DuckDB temporary files (default \code{tempdir()}).}
+\item{overwrite}{Permit atomic replacement of an existing output after success.
+Previous data are retained under a versioned name. FALSE rejects replacement.}
 
-\item{threads}{Integer DuckDB thread count. If \code{NULL}, uses an internal heuristic
-(typically all-but-one core).}
+\item{reuse}{Reuse a completed matching summary after validating its input and output.}
 
-\item{memory_limit}{DuckDB memory limit string (e.g., \code{"16384MB"}). If \code{NULL},
-an internal heuristic (~80\% of RAM) is used.}
-
-\item{overwrite}{If \code{TRUE} and \code{output_table} exists, it is dropped before writing.}
+\item{resume}{Resume committed sample/chromosome partitions after interruption.}
 }
 \value{
 (Invisibly) a \code{"mod_db"} object pointing to the same DB file with
@@ -68,6 +63,8 @@ an internal heuristic (~80\% of RAM) is used.}
           \code{num_calls},
     \item for each label in \code{c(unmod_label, parsed(mod_code))}: \code{<label>_counts}, \code{<label>_frac}.
   }
+  \code{last_result} is set to a tibble with columns \code{sample_name} and \code{n}
+  (row count per sample in the output table).
 }
 \description{
 Aggregates row-level mod calls (from \code{input_table}, typically \code{"calls"})
@@ -79,17 +76,14 @@ user-defined modification codes and/or combinations (e.g., \code{"m"}, \code{"h"
 \details{
 The function:
 \enumerate{
-  \item Opens a DB connection and configures DuckDB pragmas (\code{temp_directory}, \code{threads}, \code{memory_limit}).
   \item Determines the list of samples to process (all by default, or the intersection with \code{samples}).
-  \item Builds dynamic SQL to compute, per sample and position (\code{chrom}, \code{start}):
-        \code{num_calls}, \code{<label>_counts} for each requested code/combination, and
-        \code{<label>_frac} = \code{<label>_counts / num_calls}. Position aggregation
-        is computed chromosome-by-chromosome per sample to reduce peak \code{GROUP BY}
-        resource usage.
-  \item Inserts per-sample summaries into \code{output_table}, optionally in row-count
-        batches controlled by \code{batch_size}.
-  \item Pre-creates the \code{output_table} schema with the appropriate dynamic columns, then
-        inserts rows per sample. \code{end} is set equal to \code{start}.
+  \item For each sample, iterates chromosome by chromosome and inserts directly
+        into a persistent recovery table using a CTE that aggregates per position
+        (\code{num_calls}, \code{<label>_counts}, \code{<label>_frac}).
+        Rows and completion markers commit together to the local database/WAL;
+        DuckDB checkpoints automatically by WAL size. Unfinished blocks restart.
+  \item Pre-creates the \code{output_table} schema with the appropriate dynamic columns.
+        \code{end} is set to \code{start + 1}.
 }
 Positions with \code{num_calls < min_num_calls} are skipped. Chromosome filtering is done in SQL.
 }
@@ -105,6 +99,21 @@ The unmodified class is controlled by \code{unmod_code} (e.g., \code{"-"}), with
 name prefix set by \code{unmod_label} (default \code{"c"} for \code{c_counts}, \code{c_frac}).
 }
 
+\section{Recovery and reuse}{
+
+Matching completed summaries are reused after input/output validation.
+Each sample/chromosome partition commits its rows and completion marker together.
+Repeat the same call after interruption to resume. Changed input or parameters
+require a new output name or resume=FALSE. See \code{\link{get_mod_run_status}}.
+}
+
+\section{Coordinates}{
+
+Positions are anchored bases with 0-based half-open intervals [start, start+1).
+Position zero is included. Rebuild legacy position tables from calls to recover
+previously omitted observations.
+}
+
 \examples{
 \dontrun{
 # From a calls table, build per-position summaries for default m/h classes:
@@ -116,9 +125,9 @@ summarize_mod_positions(
 
 # Restrict to specific samples and chromosomes, require at least 5 calls:
 summarize_mod_positions(
-  mod_db       = "my_db.mod.db",
-  samples      = c("Cortical_Neurons","Astrocytes"),
-  chrs         = c("chr1","chrX"),
+  mod_db = "my_db.mod.db",
+  samples = c("Cortical_Neurons", "Astrocytes"),
+  chrs = c("chr1", "chrX"),
   min_num_calls = 5
 )
 
@@ -130,10 +139,10 @@ summarize_mod_positions(
   unmod_label  = "u"
 )
 
-# Recreate positions table (drop if exists):
+# Recompute positions while retaining the previous version:
 summarize_mod_positions(
-  mod_db       = "my_db.mod.db",
-  overwrite    = TRUE
+  mod_db = "my_db.mod.db",
+  overwrite = TRUE, reuse = FALSE
 )
 }
 
