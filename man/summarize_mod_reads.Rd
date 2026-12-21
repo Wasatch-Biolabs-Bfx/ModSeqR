@@ -63,7 +63,14 @@ A reusable Parquet layout groups complete sample/read identities into hash
 partitions. Each output partition and completion marker commit together.
 Optional half-open annotation membership is a semi-join, so overlapping regions
 do not duplicate call rows. num_sites counts unique chromosome/start anchors,
-while total_calls counts observations. Multichromosome reads are marked.
+while total_calls counts observations.
+
+One output row is one alignment block, keyed by \code{sample_name},
+\code{read_id}, \code{chrom} and, when the input has it, \code{flag}. A
+chimeric read's primary and supplementary alignments (or opposite-strand
+blocks on one chromosome) are summarized separately rather than averaged
+across unrelated loci. \code{alignment_chromosomes} still reports how many
+chromosomes the whole read touched, so multichromosome reads stay identifiable.
 }
 \examples{
 \dontrun{

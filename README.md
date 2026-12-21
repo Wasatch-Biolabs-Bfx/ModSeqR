@@ -2,9 +2,9 @@
 
 # ModSeqR
 
-## Development version 2.0.0.9000
+## Version 1.3.5
 
-This branch contains the scalability foundation: restartable SQL windows,
+This release contains the scalability foundation: restartable SQL windows,
 bounded statistical batches, and corrected 0-based half-open summary coordinates.
 It also includes [external CH3 storage, reusable summaries, statistical recovery
 and bounded QC](review/scalability/STORAGE_RECOVERY_QC.md). New databases default

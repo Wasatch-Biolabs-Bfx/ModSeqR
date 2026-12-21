@@ -1,4 +1,45 @@
-# ModSeqR 2.0.0.9000 — scalability foundation (development)
+# ModSeqR v1.3.5 Release Notes
+
+This release merges the scalability foundation (developed as 2.0.0.9000 on
+`codex/scalability-foundation`) with the 1.3.2 work that was never merged to
+`main`: the empirical-Bayes beta-binomial test and the read-summary fixes.
+
+## New statistical method: empirical-Bayes beta-binomial (`calc_type = "eb_beta_bin"`)
+
+- **`calc_mod_diff(calc_type = "eb_beta_bin")`** adds an empirical-Bayes beta-binomial
+  differential test, ported from the approach in FerruMod's `ModDiff`. It addresses the
+  small-sample failure modes of `quasi_bin` (per-locus dispersion noisy and floored at 1)
+  and `beta_bin` (dispersion estimated freely per locus).
+- **How it works.** Pass 1 runs in DuckDB SQL: per-locus method-of-moments dispersion,
+  a genome-wide median prior, and shrinkage `rho~ = (rho^ * s + rho_prior * d0) / (s + d0)`
+  (`d0 = eb_df_prior`, default 10). Pass 2 runs a logit-link beta-binomial GLM
+  likelihood-ratio test per locus with the dispersion held fixed at `rho~`, so only the mean
+  coefficients are optimised (box-constrained to avoid optimizer divergence at low
+  methylation).
+- **Covariate adjustment.** `covariates` (column names) and `sample_meta` (data frame:
+  `sample_name` + covariate columns) fit intercept + group + covariates against a null that
+  drops the group term. They are rejected for other `calc_type`s, which use
+  `metadata`/`design` instead.
+- Runs on the bounded batch scheduler: serial and `n_cores` parallel execution give
+  identical results, and the shrunk dispersions are stored per run so an interrupted run
+  resumes against the same values. Output adds `overdispersion` (`rho~`) and `coef_group`.
+- Results are identical to the 1.3.2 implementation on the same data, with and without
+  covariates.
+
+## Read summaries: one row per alignment block
+
+- `summarize_mod_reads()` now keys reads by `sample_name`, `read_id`, `chrom` and, when
+  present, `flag`. A chimeric read's primary and supplementary alignments, or two blocks on
+  one chromosome, were previously averaged into a single row spanning unrelated loci.
+  `alignment_chromosomes` still reports how many chromosomes the whole read touched.
+- Read summaries created by earlier versions are not reused, because the output semantics
+  changed.
+- The region-boundary and cross-sample `read_id` defects fixed in 1.3.2 do not occur in the
+  rewritten summarizer (it uses a half-open region semi-join and keys by sample); the 1.3.2
+  regression tests are kept to guard them.
+
+## Scalability foundation
+
 
 - Bound database creation and imports to 32-file batches by default. Disable external-file and Parquet-metadata caching on the private build connection, checkpoint imported batches, and infer table types from bounded header checks. Standard CH3 files use a declared name-keyed reader schema; legacy numeric types retain widening and name matching.
 - Add `make_mod_db(checksum = FALSE)` to skip the extra source checksum read while retaining ordinary size/mtime checks. Checksum verification and verified relocation require a stored baseline; explicitly accepting sources can establish one.

@@ -5,6 +5,7 @@
     r_fisher = function(s, gv) .calc_diff_fisher(s, gv, "r_fisher"),
     beta_bin = function(s, gv) .calc_diff_betabin(s, gv),
     log_reg = function(s, gv) .calc_diff_logreg(s, gv),
+    eb_beta_bin = function(s, gv) .calc_diff_eb_betabin(s, gv),
     stop("Unknown calc_type: ", calc_type)
   )
   attr(fun, "modseqr_batch_kind") <- calc_type
@@ -177,9 +178,12 @@
 
 .calc_diff_stream_parallel <- function(mod_db, input_table, mod_counts_col, cases, controls,
                                        min_sites, min_cov_sample, min_cov_group, con, out_table,
-                                       mod_type, calc_type, n_cores, loci_per_batch = NULL, checkpoint = NULL, model_spec = NULL) {
+                                       mod_type, calc_type, n_cores, loci_per_batch = NULL, checkpoint = NULL, model_spec = NULL,
+                                       in_dat = NULL) {
   n_cores <- .window_integer(n_cores, "n_cores", 1024)
-  in_dat <- .build_diff_in_dat(
+  # Methods that augment the input on the parent connection (eb_beta_bin) pass
+  # it in; workers then receive those extra columns through the exported Parquet.
+  if (is.null(in_dat)) in_dat <- .build_diff_in_dat(
     con, input_table, mod_counts_col, cases, controls,
     min_sites, min_cov_sample, min_cov_group
   )

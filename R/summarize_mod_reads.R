@@ -32,7 +32,14 @@
 #' partitions. Each output partition and completion marker commit together.
 #' Optional half-open annotation membership is a semi-join, so overlapping regions
 #' do not duplicate call rows. num_sites counts unique chromosome/start anchors,
-#' while total_calls counts observations. Multichromosome reads are marked.
+#' while total_calls counts observations.
+#'
+#' One output row is one alignment block, keyed by \code{sample_name},
+#' \code{read_id}, \code{chrom} and, when the input has it, \code{flag}. A
+#' chimeric read's primary and supplementary alignments (or opposite-strand
+#' blocks on one chromosome) are summarized separately rather than averaged
+#' across unrelated loci. \code{alignment_chromosomes} still reports how many
+#' chromosomes the whole read touched, so multichromosome reads stay identifiable.
 #'
 #' @examples
 #' \dontrun{
@@ -68,7 +75,9 @@ summarize_mod_reads <- function(
   annotation <- if (is.null(regions_table)) NULL else .mod_annotation(mod_db, regions_table)
   deps <- c(input_table, annotation)
   sig <- .window_signature(lapply(deps, function(x) .mod_input_signature(con, x)))
-  run <- .mod_start_run(mod_db, "reads", input_table, output_table, list(min_length, min_CGs, annotation, read_buckets),
+  # "alignment_blocks" versions the output semantics so summaries written by the
+  # older read-level grouping are never reused as if they were block-level.
+  run <- .mod_start_run(mod_db, "reads", input_table, output_table, list(min_length, min_CGs, annotation, read_buckets, "alignment_blocks"),
     resume, reuse, overwrite,
     signature = sig
   )
@@ -76,20 +85,29 @@ summarize_mod_reads <- function(
     on.exit(.mod_fail_run(con, run), add = TRUE)
     .mod_register_dependencies(con, run$run_id, deps)
     groups <- .mod_read_layout(mod_db, input_table, read_buckets)
+    block_key <- c("sample_name", "read_id", "chrom", if ("flag" %in% DBI::dbListFields(con, input_table)) "flag")
+    block_sql <- paste(.mod_qi(con, block_key), collapse = ",")
     for (i in seq_along(groups)) {
       unit <- as.character(i)
       if (.mod_job_done(con, run$run_id, unit)) next
       predicate <- if (is.null(annotation)) "TRUE" else paste0("EXISTS (SELECT 1 FROM ", .mod_qi(con, annotation), " a WHERE c.chrom::VARCHAR=a.chrom::VARCHAR AND c.start>=a.start AND c.start<a.\"end\")")
+      # read_id is not a read on its own: it can be truncated (short_ids) and a
+      # chimeric read has several independent alignment blocks. Summarize each
+      # block; count the read's chromosomes separately so they stay visible.
       query <- sprintf(
-        "SELECT sample_name,read_id,CASE WHEN COUNT(DISTINCT chrom)=1 THEN MIN(chrom) ELSE NULL END chrom,
-        COUNT(DISTINCT chrom) AS alignment_chromosomes,COUNT(*) total_calls,COUNT(DISTINCT (chrom,start)) num_sites,MIN(start) first_cpg_pos,MAX(start)+1 last_cpg_pos,
+        "WITH c AS (SELECT * FROM %s c WHERE %s),
+        n AS (SELECT sample_name,read_id,COUNT(DISTINCT chrom) AS alignment_chromosomes FROM c GROUP BY sample_name,read_id)
+        SELECT b.%s,n.alignment_chromosomes,b.* EXCLUDE (%s) FROM (
+        SELECT %s,COUNT(*) total_calls,COUNT(DISTINCT start) num_sites,MIN(start) first_cpg_pos,MAX(start)+1 last_cpg_pos,
         MAX(read_length) read_length,COUNT(*) FILTER(WHERE call_code='-') c_counts,
         COUNT(*) FILTER(WHERE call_code='m') m_counts,COUNT(*) FILTER(WHERE call_code='h') h_counts,
         COUNT(*) FILTER(WHERE call_code IN ('m','h')) mh_counts,
         AVG((call_code='m')::INTEGER) m_frac,AVG((call_code='h')::INTEGER) h_frac,
-        AVG((call_code IN ('m','h'))::INTEGER) mh_frac FROM %s c WHERE %s
-        GROUP BY sample_name,read_id HAVING COUNT(DISTINCT (chrom,start)) >= %s AND MAX(read_length)>=%s",
-        groups[[i]], predicate, .window_num(min_CGs), .window_num(min_length)
+        AVG((call_code IN ('m','h'))::INTEGER) mh_frac FROM c
+        GROUP BY %s HAVING COUNT(DISTINCT start) >= %s AND MAX(read_length)>=%s) b
+        JOIN n USING (sample_name,read_id)",
+        groups[[i]], predicate, paste(.mod_qi(con, block_key), collapse = ",b."), block_sql,
+        block_sql, block_sql, .window_num(min_CGs), .window_num(min_length)
       )
       DBI::dbWithTransaction(con, {
         command <- if (DBI::dbExistsTable(con, run$result_table)) "INSERT INTO" else "CREATE TABLE"

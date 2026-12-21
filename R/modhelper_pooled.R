@@ -18,10 +18,13 @@
 
 .mod_pooled_kind <- function(kind) kind %in% c("log_reg", "fast_fisher", "r_fisher", "prop_z")
 .mod_diff_locus_vars <- function(input) {
-  setdiff(colnames(input), c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites",
+  # eb_beta_bin carries its shrunk dispersion and _cov_* covariates per sample row;
+  # neither is part of the genomic locus identity.
+  cols <- colnames(input)
+  setdiff(cols[!startsWith(cols, "_cov_")], c("sample_name", "exp_group", "num_calls", "mod_counts", "num_sites",
     "num_samples_case", "num_samples_control", "num_calls_case", "num_calls_control",
     "mod_counts_case", "mod_counts_control", "mod_frac_case", "mod_frac_control",
-    "invalid_counts", "_var_case", "_var_control"))
+    "invalid_counts", "_var_case", "_var_control", "_rho_shrunk"))
 }
 .mod_pooled_prepare <- function(input, keys, kind) {
   if ("num_samples_case" %in% colnames(input)) return(input)
