@@ -15,7 +15,9 @@ plot_mod_cov(
   max_rows = NULL,
   call_type = NULL,
   cache = TRUE,
-  cache_version = NULL
+  cache_version = NULL,
+  scale = c("log10", "linear", "sqrt"),
+  count_scale = c("linear", "log10")
 )
 ```
 
@@ -60,6 +62,21 @@ plot_mod_cov(
   measured column with a content scan before reuse. Supplying a version
   skips that scan; the caller must change it whenever input values
   change.
+
+- scale:
+
+  Scale on which coverage is binned and drawn: `"log10"` (default; most
+  positions have a few reads and a few have thousands, so this shows
+  both), `"linear"`, or `"sqrt"` (spreads out the low end less
+  aggressively than log10). The axis is labeled in reads whatever the
+  scale. Positions with zero coverage cannot be shown on the log10 scale
+  and are reported in a message.
+
+- count_scale:
+
+  Scale of the observation-count axis: `"linear"` (default) or
+  `"log10"`, which makes the sparsely populated high-coverage tail
+  visible.
 
 ## Value
 

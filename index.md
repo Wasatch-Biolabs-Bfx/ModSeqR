@@ -2,7 +2,7 @@
 
 ![](reference/figures/WBL_MODSEQR.png)
 
-## Version 1.3.5
+## Version 1.3.6
 
 This release contains the scalability foundation: restartable SQL
 windows, bounded statistical batches, and corrected 0-based half-open
@@ -17,9 +17,9 @@ guide](https://wasatch-biolabs-bfx.github.io/ModSeqR/review/scalability/SIX_AREA
 explains shared resource controls, portable projects, per-sample caches,
 adaptive region discovery, inside-region fragment voting,
 covariate/subject models, empirical Bayes and exact all-locus QC.
-Collection now defaults to 100,000 rows; use lazy access or iteration
-for full results. Whole-genome cohort qualification still requires real
-data.
+Collection returns every row and stops with an error if a result is too
+large for R; use lazy access or iteration for those. Whole-genome cohort
+qualification still requires real data.
 
 **Publication:** If you use ModSeqR in your research, please cite our
 paper in *BMC Genomics*:  

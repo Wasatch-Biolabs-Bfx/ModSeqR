@@ -9,7 +9,7 @@ table as a tibble.
 get_mod_table(
   mod_db,
   table_name,
-  max_rows = 1e+05,
+  max_rows = NULL,
   columns = NULL,
   filter = NULL,
   mode = c("collect", "lazy"),
@@ -32,8 +32,9 @@ get_mod_table(
 
 - max_rows:
 
-  Maximum returned rows, default 100000. NULL removes the row limit; the
-  memory guard still applies.
+  Maximum returned rows. Default NULL returns every row; collection
+  still stops with an error if the result exceeds the R buffer allowance
+  (`memory_mb`), so a large table is never silently truncated.
 
 - columns:
 

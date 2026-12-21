@@ -13,7 +13,7 @@ run_mod_dplyr(
   expr,
   mode = c("collect", "compute", "lazy"),
   output_table = NULL,
-  max_rows = 1e+05,
+  max_rows = NULL,
   memory_mb = NULL,
   allow_large = FALSE,
   dependencies = table_name,
@@ -52,7 +52,9 @@ run_mod_dplyr(
 
 - max_rows:
 
-  Maximum rows collected; default 100000, NULL removes the row limit.
+  Maximum rows collected. Default NULL returns every row; collection
+  still stops with an error if the result exceeds the R buffer allowance
+  (`memory_mb`), so a large result is never silently truncated.
 
 - memory_mb:
 
